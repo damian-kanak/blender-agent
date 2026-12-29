@@ -1,0 +1,30 @@
+
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info/
+
+# Virtual environments
+.venv/
+
+# API credentials
+.env
+.env.*
+!.env.example
+
+# Local spending databases
+data/
+
+# Generated Blender previews
+output/
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+
+# macOS
+.DS_Store
