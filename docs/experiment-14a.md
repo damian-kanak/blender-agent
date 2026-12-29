@@ -2,16 +2,16 @@
 
 The visual reviewer flagged possible overlap and requested a numerical diameter.
 This exercise reads evaluated vertices in world coordinates through Blender MCP.
-It is read-only: no Blender operators, changes, saved scene, LLM calls or spending.
+Inspection with --target is read-only. The explicit --fixture mode adds one test tyre before inspecting it; neither mode makes LLM calls or spends API credits.
 
 ## Run
 
-Keep Blender open with MCP connected and the Experiment 12 tyre present in the
-active view layer. If the object was lost, rerun the perception demo in a
-disposable scene and use the new name.
+Keep Blender open with MCP connected. For the quickest integration check, open a disposable scene, switch to Object Mode, then use --fixture. This creates a uniquely named tyre and measures it in the same MCP session, so no previous saved object or copied name is required. Each invocation adds one mesh and leaves it in the scene.
 
 ```sh
-uv run pytest -v
+uv run pytest -q
+uv run python examples/geometry_demo.py --fixture
+# Or inspect an existing object without any scene edits:
 uv run python examples/geometry_demo.py --target YOUR_EXISTING_TYRE_NAME
 ```
 
