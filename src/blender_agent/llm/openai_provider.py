@@ -1,6 +1,6 @@
 from openai import AsyncOpenAI
 
-from blender_agent.model_gateway import ModelResponse
+from blender_agent.llm.gateway import ModelResponse
 
 
 class OpenAIProvider:

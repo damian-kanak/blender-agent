@@ -7,6 +7,8 @@ from pathlib import Path
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
+from blender_agent.config import PREVIEW_DIR
+
 async def capture_scene(session):
     result = await session.call_tool(
         "look",
@@ -23,7 +25,7 @@ async def capture_scene(session):
         }
     )
 
-    output_dir = Path("output")
+    output_dir = Path(PREVIEW_DIR)
     output_dir.mkdir(exist_ok=True)
 
     for index, content in enumerate(result.content):

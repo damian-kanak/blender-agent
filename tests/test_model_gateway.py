@@ -3,13 +3,10 @@ from decimal import Decimal
 
 import pytest
 
-from blender_agent.budget_guard import (
-    ModelPricing,
-    BudgetExceeded
-)
-from blender_agent.spending_ledger import SpendingLedger
-from blender_agent.model_gateway import ModelGateway
-from blender_agent.mock_provider import MockProvider
+from blender_agent.budget.ledger import SpendingLedger
+from blender_agent.budget.pricing import BudgetExceeded, ModelPricing
+from blender_agent.llm.gateway import ModelGateway
+from blender_agent.llm.mock_provider import MockProvider
 
 
 def test_gateway_blocks_provider(tmp_path):

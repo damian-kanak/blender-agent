@@ -3,10 +3,10 @@ from decimal import Decimal
 
 from dotenv import dotenv_values
 
-from blender_agent.budget_guard import ModelPricing
-from blender_agent.spending_ledger import SpendingLedger
-from blender_agent.model_gateway import ModelGateway
-from blender_agent.openai_provider import OpenAIProvider
+from blender_agent.budget.ledger import SpendingLedger
+from blender_agent.budget.pricing import ModelPricing
+from blender_agent.llm.gateway import ModelGateway
+from blender_agent.llm.openai_provider import OpenAIProvider
 
 
 async def main():

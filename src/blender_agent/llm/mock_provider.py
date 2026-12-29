@@ -1,5 +1,5 @@
-from blender_agent.model_gateway import ModelResponse
-from blender_agent.token_estimator import TokenEstimator
+from blender_agent.llm.gateway import ModelResponse
+from blender_agent.llm.token_estimator import TokenEstimator
 
 
 class MockProvider:

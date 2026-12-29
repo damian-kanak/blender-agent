@@ -1,2 +1,3 @@
-def main() -> None:
-    print("Hello from blender-agent!")
+from blender_agent.cli import main
+
+__all__ = ["main"]

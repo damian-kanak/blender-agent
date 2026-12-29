@@ -3,33 +3,21 @@ import os
 from decimal import Decimal
 from pathlib import Path
 from datetime import datetime
-from dotenv import dotenv_values
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-from blender_agent.budget_guard import ModelPricing
-from blender_agent.spending_ledger import SpendingLedger
-from blender_agent.model_gateway import ModelGateway
-from blender_agent.openai_provider import OpenAIProvider
-from blender_agent.code_validator import CodeValidator
-from blender_agent.main import capture_scene
+from blender_agent.budget.ledger import SpendingLedger
+from blender_agent.budget.pricing import ModelPricing
+from blender_agent.blender.code_validator import CodeValidator
+from blender_agent.blender.mcp_client import capture_scene
+from blender_agent.config import GENERATED_CODE_DIR, LEDGER_PATH, load_config
+from blender_agent.llm.gateway import ModelGateway
+from blender_agent.llm.openai_provider import OpenAIProvider
 
 
 async def main():
 
-    config = dotenv_values(".env")
-
-    required_fields = [
-        "OPENAI_API_KEY",
-        "OPENAI_MODEL",
-        "OPENAI_INPUT_RATE",
-        "OPENAI_OUTPUT_RATE",
-        "OPENAI_BUDGET_USD"
-    ]
-
-    for field in required_fields:
-        if not (config.get(field) or "").strip():
-            raise ValueError(f"Missing configuration: {field}")
+    config = load_config()
 
     provider = OpenAIProvider(
         api_key=config["OPENAI_API_KEY"],
@@ -38,7 +26,7 @@ async def main():
 
     gateway = ModelGateway(
         provider=provider,
-        ledger=SpendingLedger("data/openai_spending.db"),
+        ledger=SpendingLedger(LEDGER_PATH),
         pricing=ModelPricing(
             input_rate=Decimal(config["OPENAI_INPUT_RATE"]),
             output_rate=Decimal(config["OPENAI_OUTPUT_RATE"])
@@ -174,7 +162,7 @@ Rules:
 
             # Preserve generated code
 
-            output_dir = Path("output/generated")
+            output_dir = Path(GENERATED_CODE_DIR)
             output_dir.mkdir(parents=True, exist_ok=True)
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
             code_path = output_dir / f"model_{timestamp}.py"
@@ -231,7 +219,7 @@ def run() -> None:
         return
 
     raise RuntimeError(
-        "modelling_agent.main() must be awaited when an event loop is already running"
+        "modeller.main() must be awaited when an event loop is already running"
     )
 
 

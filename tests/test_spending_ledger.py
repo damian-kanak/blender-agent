@@ -2,8 +2,8 @@ from decimal import Decimal
 
 import pytest
 
-from blender_agent.spending_ledger import SpendingLedger
-from blender_agent.budget_guard import BudgetExceeded
+from blender_agent.budget.ledger import SpendingLedger
+from blender_agent.budget.pricing import BudgetExceeded
 
 
 def test_persistence(tmp_path):

@@ -5,8 +5,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from blender_agent import modelling_agent
-from blender_agent.model_gateway import ModelResponse
+from blender_agent.agents import modeller
+from blender_agent.llm.gateway import ModelResponse
 
 
 VALID_CONFIG = {
@@ -106,24 +106,24 @@ def patch_pipeline(
 ):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(
-        modelling_agent,
-        "dotenv_values",
-        lambda path: VALID_CONFIG
+        modeller,
+        "load_config",
+        lambda path=".env": VALID_CONFIG
     )
     monkeypatch.setattr(
-        modelling_agent,
+        modeller,
         "OpenAIProvider",
         lambda api_key, model: object()
     )
     monkeypatch.setattr(
-        modelling_agent,
+        modeller,
         "SpendingLedger",
         lambda path: object()
     )
 
     gateway = FakeGateway(response_text)
     monkeypatch.setattr(
-        modelling_agent,
+        modeller,
         "ModelGateway",
         lambda **kwargs: gateway
     )
@@ -133,19 +133,19 @@ def patch_pipeline(
         FakeResult(execute_text, is_error=execute_error)
     )
     monkeypatch.setattr(
-        modelling_agent,
+        modeller,
         "stdio_client",
         lambda server: FakeStdio()
     )
     monkeypatch.setattr(
-        modelling_agent,
+        modeller,
         "ClientSession",
         lambda read, write: session
     )
 
     capture = AsyncMock()
     monkeypatch.setattr(
-        modelling_agent,
+        modeller,
         "capture_scene",
         capture
     )
@@ -171,7 +171,7 @@ def test_happy_path_executes_and_captures(tmp_path, monkeypatch):
         tmp_path
     )
 
-    asyncio.run(modelling_agent.main())
+    asyncio.run(modeller.main())
 
     assert len(gateway.calls) == 1
     assert execute_calls(session) == [{"code": "import bpy"}]
@@ -189,7 +189,7 @@ def test_approval_denied_skips_execution(tmp_path, monkeypatch):
         approval="n"
     )
 
-    asyncio.run(modelling_agent.main())
+    asyncio.run(modeller.main())
 
     assert execute_calls(session) == []
     capture.assert_not_awaited()
@@ -202,7 +202,7 @@ def test_empty_approval_skips_execution(tmp_path, monkeypatch):
         approval=""
     )
 
-    asyncio.run(modelling_agent.main())
+    asyncio.run(modeller.main())
 
     assert execute_calls(session) == []
     capture.assert_not_awaited()
@@ -215,7 +215,7 @@ def test_approval_accepts_uppercase_y(tmp_path, monkeypatch):
         approval="Y"
     )
 
-    asyncio.run(modelling_agent.main())
+    asyncio.run(modeller.main())
 
     assert execute_calls(session) == [{"code": "import bpy"}]
     capture.assert_awaited_once()
@@ -228,7 +228,7 @@ def test_execution_error_flag_skips_preview(tmp_path, monkeypatch):
         execute_error=True
     )
 
-    asyncio.run(modelling_agent.main())
+    asyncio.run(modeller.main())
 
     assert execute_calls(session) == [{"code": "import bpy"}]
     capture.assert_not_awaited()
@@ -241,7 +241,7 @@ def test_execution_error_text_skips_preview(tmp_path, monkeypatch):
         execute_text="Error: bpy failed"
     )
 
-    asyncio.run(modelling_agent.main())
+    asyncio.run(modeller.main())
 
     capture.assert_not_awaited()
 
@@ -253,7 +253,7 @@ def test_invalid_model_code_skips_execution(tmp_path, monkeypatch):
         response_text="no fenced code here"
     )
 
-    asyncio.run(modelling_agent.main())
+    asyncio.run(modeller.main())
 
     assert execute_calls(session) == []
     capture.assert_not_awaited()
@@ -267,7 +267,7 @@ def test_scene_inspection_failure_skips_model(tmp_path, monkeypatch):
         scene_error=True
     )
 
-    asyncio.run(modelling_agent.main())
+    asyncio.run(modeller.main())
 
     assert gateway.calls == []
     assert execute_calls(session) == []
@@ -281,9 +281,9 @@ def test_run_uses_asyncio_run_when_no_loop(monkeypatch):
         called["coro"] = coro
         coro.close()
 
-    monkeypatch.setattr(modelling_agent.asyncio, "run", fake_run)
+    monkeypatch.setattr(modeller.asyncio, "run", fake_run)
 
-    modelling_agent.run()
+    modeller.run()
 
     assert called["coro"].cr_code.co_name == "main"
 
@@ -292,12 +292,12 @@ def test_run_rejects_nested_event_loop():
 
     async def scenario():
         with pytest.raises(RuntimeError, match="already running"):
-            modelling_agent.run()
+            modeller.run()
 
     asyncio.run(scenario())
 
 
 def test_main_does_not_call_asyncio_run():
-    source = inspect.getsource(modelling_agent.main)
+    source = inspect.getsource(modeller.main)
 
     assert "asyncio.run" not in source

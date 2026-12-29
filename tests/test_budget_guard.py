@@ -2,11 +2,8 @@ from decimal import Decimal
 
 import pytest
 
-from blender_agent.budget_guard import (
-    BudgetGuard,
-    ModelPricing,
-    BudgetExceeded
-)
+from blender_agent.budget.guard import BudgetGuard
+from blender_agent.budget.pricing import BudgetExceeded, ModelPricing
 
 
 @pytest.fixture

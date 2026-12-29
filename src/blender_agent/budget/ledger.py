@@ -5,7 +5,7 @@ from pathlib import Path
 from uuid import uuid4
 from contextlib import contextmanager
 
-from blender_agent.budget_guard import BudgetExceeded
+from blender_agent.budget.pricing import BudgetExceeded
 
 
 class SpendingLedger:

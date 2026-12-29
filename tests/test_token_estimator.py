@@ -1,4 +1,4 @@
-from blender_agent.token_estimator import TokenEstimator
+from blender_agent.llm.token_estimator import TokenEstimator
 
 
 def test_empty_text():

@@ -2,7 +2,7 @@ import asyncio
 import base64
 from types import SimpleNamespace
 
-from blender_agent.main import capture_scene
+from blender_agent.blender.mcp_client import capture_scene
 
 
 class FakeSession:

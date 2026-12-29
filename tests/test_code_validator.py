@@ -1,6 +1,6 @@
 import pytest
 
-from blender_agent.code_validator import CodeValidator
+from blender_agent.blender.code_validator import CodeValidator
 
 
 def test_extracts_fenced_python():
