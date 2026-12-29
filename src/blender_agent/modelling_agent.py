@@ -223,34 +223,17 @@ Rules:
             print(gateway.ledger.totals())
 
 
-            if __name__ == "__main__":
-                asyncio.run(main())
+def run() -> None:
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        asyncio.run(main())
+        return
 
-            # 6. Execute through MCP
-
-            execution_output = "\n".join(
-                content.text
-                for content in result.content
-                if content.type == "text"
-            )
-
-            print("\n--- EXECUTION RESULT ---")
-            print(execution_output)
-
-            if (
-                result.is_error
-                or execution_output.strip().lower().startswith("error")
-            ):
-                print("Execution failed. Skipping screenshot capture.")
-                return
-
-            # 7. Capture visual result
-
-            await capture_scene(session)
-
-            print("\n--- TOTAL EXPENDITURE ---")
-            print(gateway.ledger.totals())
+    raise RuntimeError(
+        "modelling_agent.main() must be awaited when an event loop is already running"
+    )
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    run()
