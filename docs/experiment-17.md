@@ -20,18 +20,25 @@ Paid modelling stays opt-in. Only after explicit authorization:
 uv run python examples/live_wheel_demo.py --paid
 ```
 
-`--paid` still uses the production text gateway, configured model rates, the
-persistent `data/openai_spending.db` ledger and 90% usable budget. Each
-component proposal, including corrections, asks separately for permission.
-Declining the first prompt avoids loading configuration. After approval, and
-before the first billed request, the run verifies:
+`--paid` still uses the production text gateway, the persistent
+`data/openai_spending.db` ledger and 90% usable budget. Before any billed
+request the run verifies configured model pricing against the official
+Standard short-context rates at
+https://developers.openai.com/api/docs/pricing. It then reports the remaining
+usable budget and the estimated maximum cost of the bounded experiment: at
+most six requests, each capped at 512 output tokens. The gateway uses those
+verified rates. Each later proposal, including corrections, shows the
+remaining budget and estimated request cost before asking separately for
+permission.
 
-- configured model name
-- positive input and output token prices
-- configured budget and remaining usable allowance
-- shared ledger spent and reserved totals
+Print the estimate without making a paid request:
 
-A missing price, empty ledger remainder or later reservation denial stops the
+```sh
+uv run python examples/live_wheel_demo.py --estimate
+```
+
+A missing price, unofficial rate, empty ledger remainder, insufficient budget
+for the estimate, declined estimate, or later reservation denial stops the
 run. Images stay local. No model-supplied Python is executed.
 
 Blender remains independent of paid modelling. Confirm a disposable scene
@@ -64,5 +71,6 @@ uv run python tools/development.py test
 
 Paid paths are tested with a fake provider and isolated SQLite ledgers. A
 successful comparison does not certify arbitrary model quality, physical
-mounting or visual approval. Live billed proposals require separate human
-approval and are outside the default offline verification.
+mounting or visual approval. Live billed proposals require approval of the
+printed estimate and of each request. They are outside the default offline
+verification.

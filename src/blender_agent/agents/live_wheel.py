@@ -3,11 +3,18 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 import time
 
-from blender_agent.agents.assembly import assemble
-from blender_agent.blender.orchestration import write_json
+from blender_agent.agents.assembly import RIM_INSTRUCTION, assemble
+from blender_agent.agents.supervised import (
+    MAX_CORRECTIONS, MAX_OUTPUT_TOKENS, proposal_prompt,
+)
+from blender_agent.blender.experimental_tyre import TyreScene
+from blender_agent.blender.orchestration import INSTRUCTION, write_json
+from blender_agent.blender.wheel import RimScene
 from blender_agent.budget.ledger import SpendingLedger
-from blender_agent.budget.pricing import BudgetExceeded
+from blender_agent.budget.official_pricing import SOURCE, verify_configured_pricing
+from blender_agent.budget.pricing import BudgetExceeded, ModelPricing
 from blender_agent.config import LEDGER_PATH, load_config
+from blender_agent.llm.token_estimator import TokenEstimator
 
 USABLE_FRACTION = Decimal("0.90")
 EXPERIMENT_16_BASELINE = {
@@ -44,6 +51,7 @@ def pricing_preflight(config_loader=None, ledger_path=None):
         raise ValueError("Missing configuration: OPENAI_API_KEY")
     input_rate = _positive_decimal(config.get("OPENAI_INPUT_RATE"), "OPENAI_INPUT_RATE")
     output_rate = _positive_decimal(config.get("OPENAI_OUTPUT_RATE"), "OPENAI_OUTPUT_RATE")
+    official = verify_configured_pricing(model, input_rate, output_rate)
     budget = _positive_decimal(config.get("OPENAI_BUDGET_USD"), "OPENAI_BUDGET_USD")
     usable = budget * USABLE_FRACTION
     totals = SpendingLedger(ledger_path).totals()
@@ -52,8 +60,12 @@ def pricing_preflight(config_loader=None, ledger_path=None):
     available = usable - spent - reserved
     snapshot = {
         "model": model,
-        "input_rate": str(input_rate),
-        "output_rate": str(output_rate),
+        "input_rate": str(official.input_rate),
+        "output_rate": str(official.output_rate),
+        "configured_input_rate": str(input_rate),
+        "configured_output_rate": str(output_rate),
+        "pricing_source": SOURCE,
+        "pricing_verified": True,
         "budget_usd": str(budget),
         "usable_limit_usd": str(usable),
         "ledger_path": str(ledger_path),
@@ -155,6 +167,50 @@ def compare_metrics(baseline, candidate):
     }
 
 
+CORRECTION_FEEDBACK = {
+    "tyre": {"proposal": {"diameter_m": 0.54, "width_m": 0.12}, "tolerance_m": 0.002,
+             "extent_error_m": {"X": -0.06, "Y": 0.0, "Z": -0.06}},
+    "rim": {"proposal": {"diameter_m": 0.34, "width_m": 0.09}, "tolerance_m": 0.002,
+            "extent_error_m": {"X": -0.02, "Y": 0.0, "Z": -0.02}},
+}
+
+
+def bounded_experiment_estimate(preflight=pricing_preflight):
+    snapshot = preflight()
+    pricing = ModelPricing(Decimal(snapshot["input_rate"]), Decimal(snapshot["output_rate"]))
+    estimator = TokenEstimator()
+    requests = []
+    parts = (
+        ("tyre", TyreScene(), INSTRUCTION),
+        ("rim", RimScene(None, None, {}, "rim"), RIM_INSTRUCTION),
+    )
+    for kind, scene, instruction in parts:
+        for attempt in range(MAX_CORRECTIONS + 1):
+            feedback = None if attempt == 0 else CORRECTION_FEEDBACK[kind]
+            prompt = proposal_prompt(instruction, scene, feedback)
+            estimated_input_tokens = estimator.estimate(prompt)
+            estimated_cost = pricing.calculate(estimated_input_tokens, MAX_OUTPUT_TOKENS)
+            requests.append({
+                "component": kind,
+                "attempt": attempt,
+                "estimated_input_tokens": estimated_input_tokens,
+                "max_output_tokens": MAX_OUTPUT_TOKENS,
+                "estimated_cost_usd": str(estimated_cost),
+            })
+    total = sum((Decimal(item["estimated_cost_usd"]) for item in requests), Decimal("0"))
+    available = Decimal(snapshot["available_usd"])
+    estimate = {
+        **snapshot,
+        "max_requests": len(requests),
+        "requests": requests,
+        "estimated_maximum_cost_usd": str(total),
+        "budget_sufficient": total <= available,
+    }
+    if total > available:
+        raise BudgetExceeded("Estimated maximum experiment cost exceeds remaining usable budget")
+    return estimate
+
+
 def matches_experiment_16_baseline(metrics):
     expected = EXPERIMENT_16_BASELINE
     if metrics.get("status") != expected["status"]:
@@ -200,6 +256,21 @@ async def run_live_wheel(run_dir: Path, *, session=None, scene_id=None, paid=Fal
             return report
 
         report["stage"] = "candidate"
+        if paid:
+            report["stage"] = "estimate"
+            estimate = bounded_experiment_estimate(preflight)
+            report["experiment_estimate"] = estimate
+            print(f"Verified model: {estimate['model']}")
+            print(f"Verified pricing: ${estimate['input_rate']} / ${estimate['output_rate']} per 1M tokens")
+            print(f"Remaining usable budget: ${estimate['available_usd']}")
+            print(f"Estimated maximum experiment cost: ${estimate['estimated_maximum_cost_usd']}")
+            if not approve(
+                f"Approve estimated maximum cost ${estimate['estimated_maximum_cost_usd']} "
+                f"for up to {estimate['max_requests']} paid requests? "
+                f"Remaining usable budget ${estimate['available_usd']}."
+            ):
+                report.update(status="declined", reason="estimate_declined")
+                return report
         if paid or session is not None:
             candidate_report = await assemble(
                 run_dir / "candidate", session=session, scene_id=scene_id, paid=paid,
@@ -228,6 +299,8 @@ async def run_live_wheel(run_dir: Path, *, session=None, scene_id=None, paid=Fal
                 stage=candidate_report.get("stage", "candidate"),
                 reason=candidate_report.get("reason", "candidate_stopped"),
             )
+    except BudgetExceeded:
+        report.update(status="budget_exhausted", reason="shared_budget_denied")
     except Exception as error:
         report["reason"] = str(error)
     finally:

@@ -10,13 +10,52 @@ from blender_agent.agents.reviewer import MockReviewProvider, ReviewerAgent, Rev
 from blender_agent.blender.experimental_tyre import TyreScene
 from blender_agent.blender.observation import capture_target, scene_delta
 from blender_agent.blender.orchestration import INSTRUCTION, write_json
-from blender_agent.budget.pricing import BudgetExceeded
+from blender_agent.budget.pricing import BudgetExceeded, ModelPricing
+from blender_agent.llm.token_estimator import TokenEstimator
 
 MAX_CORRECTIONS = 2
+MAX_OUTPUT_TOKENS = 512
 
 
 class Declined(Exception):
     pass
+
+
+def proposal_prompt(instruction, scene, feedback=None):
+    dimensions = scene.dimension_type
+    prompt = (instruction + " Return only JSON with absolute numeric fields "
+              f"diameter_m in {dimensions.diameter_range} and width_m in "
+              f"{dimensions.width_range}. No code or markdown.")
+    if feedback:
+        prompt += "\nCorrect the measured error (actual minus expected): " + json.dumps(feedback)
+    return prompt
+
+
+def quote_paid_request(prompt, preflight, max_output_tokens=MAX_OUTPUT_TOKENS):
+    snapshot = preflight()
+    pricing = ModelPricing(Decimal(snapshot["input_rate"]), Decimal(snapshot["output_rate"]))
+    estimated_input_tokens = TokenEstimator().estimate(prompt)
+    estimated_cost = pricing.calculate(estimated_input_tokens, max_output_tokens)
+    available = Decimal(snapshot["available_usd"])
+    quote = {
+        **snapshot,
+        "estimated_input_tokens": estimated_input_tokens,
+        "max_output_tokens": max_output_tokens,
+        "estimated_cost_usd": str(estimated_cost),
+    }
+    if estimated_cost > available:
+        raise BudgetExceeded("Estimated request cost exceeds remaining usable budget")
+    return quote
+
+
+def apply_verified_pricing(gateway, snapshot):
+    verified = ModelPricing(Decimal(snapshot["input_rate"]), Decimal(snapshot["output_rate"]))
+    if (gateway.model != snapshot["model"]
+            or gateway.pricing.input_rate != verified.input_rate
+            or gateway.pricing.output_rate != verified.output_rate):
+        raise ValueError("Gateway pricing is inconsistent with verified configuration")
+    gateway.pricing = verified
+    return gateway
 
 
 def simulated_proposal(feedback):
@@ -58,22 +97,35 @@ class Planner:
                 "settled_cost_usd": "0.00", "modelling_seconds": elapsed,
             }
             return text
-        dimensions = scene.dimension_type
-        prompt = (instruction + " Return only JSON with absolute numeric fields "
-                  f"diameter_m in {dimensions.diameter_range} and width_m in "
-                  f"{dimensions.width_range}. No code or markdown.")
-        if feedback:
-            prompt += "\nCorrect the measured error (actual minus expected): " + json.dumps(feedback)
-        if not self.approve("Read API configuration and authorize one billed text request "
-                            "for component parameters (maximum 512 output tokens)?"):
+        prompt = proposal_prompt(instruction, scene, feedback)
+        quote = None
+        if self.preflight is not None:
+            quote = quote_paid_request(prompt, self.preflight)
+            print(f"Remaining usable budget: ${quote['available_usd']}")
+            print(f"Estimated request cost: ${quote['estimated_cost_usd']}")
+            question = (
+                f"Remaining usable budget ${quote['available_usd']}. "
+                f"Estimated request cost ${quote['estimated_cost_usd']} "
+                f"({quote['estimated_input_tokens']} estimated input tokens, "
+                f"{MAX_OUTPUT_TOKENS} max output tokens). "
+                "Authorize one billed text request for component parameters?"
+            )
+        else:
+            question = ("Read API configuration and authorize one billed text request "
+                        "for component parameters (maximum 512 output tokens)?")
+        if not self.approve(question):
             raise Declined
         started = time.perf_counter()
+        if self.preflight is not None:
+            self.preflight_report = self.preflight()
         if self.gateway is None:
-            if self.preflight is not None:
-                self.preflight_report = self.preflight()
             self.gateway = configured_gateway()
+            if self.preflight_report is not None:
+                apply_verified_pricing(self.gateway, self.preflight_report)
+        elif self.preflight_report is not None:
+            apply_verified_pricing(self.gateway, self.preflight_report)
         response = await self.gateway.generate(
-            agent="modeller", prompt=prompt, max_output_tokens=512
+            agent="modeller", prompt=prompt, max_output_tokens=MAX_OUTPUT_TOKENS
         )
         cost = self.gateway.pricing.calculate(response.input_tokens, response.output_tokens)
         elapsed = time.perf_counter() - started
@@ -87,6 +139,9 @@ class Planner:
             "output_tokens": response.output_tokens, "settled_cost_usd": str(cost),
             "modelling_seconds": elapsed,
         }
+        if quote is not None:
+            self.last_request["estimated_cost_usd"] = quote["estimated_cost_usd"]
+            self.last_request["available_usd"] = quote["available_usd"]
         return response.text
 
 
