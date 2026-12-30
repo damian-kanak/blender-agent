@@ -1,0 +1,13 @@
+{
+  "criteria": [
+    "Use actual model proposals for both wheel components and compare proposal metrics to the deterministic Experiment 16 baseline",
+    "Verify model, input pricing, output pricing, available configured budget and shared ledger before any paid request",
+    "Require separate explicit approval for each paid request and preserve the existing production gateway and persistent ledger",
+    "Retain bounded component corrections, numeric validation, component ownership and complete wheel fit checks",
+    "Measure input and output tokens, settled request cost, elapsed modelling and total execution time, and component correction counts",
+    "Stop on budget denial, approval refusal, invalid response, unrecoverable failure or bounded correction completion with a consolidated report",
+    "Default to offline simulation with zero paid requests and no credential access",
+    "Pass regression tests and compare live model proposals with the deterministic simulation",
+    "Document pricing preflight, approval, metrics, evidence and limitations for human review"
+  ]
+}
