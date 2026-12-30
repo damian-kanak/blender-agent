@@ -73,8 +73,20 @@ def motorcycle_front_wheel_plan(_instruction: str) -> list[TaskSpec]:
     ]
 
 
+_ZERO_USAGE = {
+    "paid_responses": 0,
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "settled_cost_usd": "0.00",
+    "gateway_called": False,
+}
+
+
 class SimulatedPlanningProvider:
     """Deterministic decomposition for the initial motorcycle scenario."""
+
+    def planning_usage(self) -> dict:
+        return dict(_ZERO_USAGE)
 
     async def decompose(self, instruction: str) -> list[TaskSpec]:
         text = instruction.strip().lower()
@@ -89,6 +101,10 @@ class ModelPlanningProvider:
     def __init__(self, gateway, approve):
         self.gateway = gateway
         self.approve = approve
+        self._usage = dict(_ZERO_USAGE)
+
+    def planning_usage(self) -> dict:
+        return dict(self._usage)
 
     async def decompose(self, instruction: str) -> list[TaskSpec]:
         prompt = (
@@ -104,6 +120,14 @@ class ModelPlanningProvider:
         response = await self.gateway.generate(
             agent="planner", prompt=prompt, max_output_tokens=2048,
         )
+        cost = self.gateway.pricing.calculate(response.input_tokens, response.output_tokens)
+        self._usage = {
+            "paid_responses": 1,
+            "input_tokens": response.input_tokens,
+            "output_tokens": response.output_tokens,
+            "settled_cost_usd": str(cost),
+            "gateway_called": True,
+        }
         payload = json.loads(response.text)
         tasks = []
         for row in payload["tasks"]:

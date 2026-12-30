@@ -43,7 +43,8 @@ def test_offline_hierarchical_wheel_run(tmp_path):
     assert report["model_mode"] == "simulation"
     assert report["planning_responses"] == 1
     assert report["planning_settled_cost_usd"] == "0.00"
-    assert report["paid_responses"] == report["planning_responses"]
+    assert report["planning_paid_responses"] == 0
+    assert report["paid_responses"] == 0
     assert report["components"]["tyre"]["status"] == "success"
     assert report["components"]["rim"]["status"] == "success"
     assert report["assembly"]["passed"] is True

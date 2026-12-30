@@ -59,7 +59,7 @@ async def run_hierarchical_plan(
         report.update(planner.usage_summary())
         report["modelling_paid_responses"] = 0
         report["modelling_settled_cost_usd"] = "0.00"
-        report["paid_responses"] = report.get("planning_responses", 0)
+        report["paid_responses"] = report.get("planning_paid_responses", 0)
         report["settled_cost_usd"] = report.get("planning_settled_cost_usd", "0.00")
         report["text_settled_cost_usd"] = report["settled_cost_usd"]
         write_json(run_dir / "report.json", report)
@@ -139,7 +139,7 @@ async def run_hierarchical_plan(
         )
         report["modelling_paid_responses"] = modelling_paid
         report["modelling_settled_cost_usd"] = str(modelling_cost)
-        report["paid_responses"] = modelling_paid + report.get("planning_responses", 0)
+        report["paid_responses"] = modelling_paid + report.get("planning_paid_responses", 0)
         total_cost = modelling_cost + Decimal(report.get("planning_settled_cost_usd", "0"))
         report["settled_cost_usd"] = str(total_cost)
         report["text_settled_cost_usd"] = report["settled_cost_usd"]
