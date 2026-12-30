@@ -5,9 +5,18 @@
 Decompose a high-level motorcycle front-wheel instruction into a dependency-ordered
 task graph, then execute each component with the existing supervised modelling loop.
 
-## Offline run
+## Blender run (deterministic providers, genuine captures)
 
-From the repository root:
+Requires Blender with MCP connected. From the repository root:
+
+```bash
+python examples/hierarchical_planning_demo.py --blender --yes
+```
+
+This uses simulated planning and modelling (no paid API calls) but executes real
+mesh operations in an isolated scene and stores targeted `look` captures.
+
+## Offline simulation
 
 ```bash
 python -c "

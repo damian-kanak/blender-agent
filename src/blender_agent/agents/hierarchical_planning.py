@@ -12,11 +12,13 @@ from blender_agent.blender.front_wheel import (
     HubScene,
     simulated_brake_discs,
 )
+from blender_agent.blender.observation import capture_target
 from blender_agent.blender.orchestration import INSTRUCTION, write_json
 from blender_agent.blender.wheel import RimScene, WheelPart, assembly_points, verify_fit
 from blender_agent.planning.planner_agent import PlannerAgent
 from blender_agent.planning.providers import MOTORCYCLE_FRONT_WHEEL
-from blender_agent.planning.task_graph import TaskSpec
+from blender_agent.planning.specifications import bind_specification_to_scene
+from blender_agent.planning.task_graph import PlanningError, TaskSpec
 
 MINIMAL_PNG = b"\x89PNG\r\n\x1a\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\nIDATx\x9cc\x00\x01\x00\x00\x05\x00\x01\r\n-\xdb\x00\x00\x00\x00IEND\xaeB`\x82"
 
@@ -35,15 +37,31 @@ async def run_hierarchical_plan(
     scene_id=None,
     paid=False,
     paid_planning=False,
+    planning_provider=None,
     approve=lambda question: False,
     preflight=None,
     request_limits=None,
 ):
     started = time.perf_counter()
     run_dir.mkdir(parents=True, exist_ok=False)
-    planner = PlannerAgent(paid=paid_planning, approve=approve)
-    plan_doc, ordered = await planner.plan(instruction)
+    planner = PlannerAgent(
+        paid=paid_planning, approve=approve, provider=planning_provider,
+    )
+    try:
+        plan_doc, ordered = await planner.plan(instruction)
+    except PlanningError as error:
+        report = {
+            "run_id": run_dir.name,
+            "experiment": "19a-hierarchical-planning",
+            "instruction": instruction,
+            "status": "failed",
+            "stage": "planning",
+            "reason": str(error),
+        }
+        write_json(run_dir / "report.json", report)
+        return report
     inventory = {}
+    inventory_mode = "simulated_registry" if session is None else "blender_snapshot"
     parts: dict[str, WheelPart] = {}
     task_states: dict[str, dict] = {}
     report = {
@@ -60,7 +78,9 @@ async def run_hierarchical_plan(
         "components": {},
         "assembly": None,
         "visual_status": "not_assessed",
+        "inventory_tracking": inventory_mode,
     }
+    report.update(planner.usage_summary())
     try:
         if session is not None and type(scene_id) is not int:
             raise ValueError("An isolated Blender scene ID is required")
@@ -81,12 +101,14 @@ async def run_hierarchical_plan(
             report["stage"] = task.task_id
             if task.kind == "verification" and task.component == "assembly":
                 outcome = await run_assembly_verification(
-                    run_dir, parts, inventory, session,
+                    run_dir, parts, inventory, session, inventory_mode,
                 )
                 if outcome.get("assembly_passed") is not None:
                     report["assembly"] = {"passed": outcome["assembly_passed"]}
             elif task.component == "brake_discs":
-                outcome = await run_brake_discs(run_dir, task, parts, inventory)
+                outcome = await run_brake_discs(
+                    run_dir, task, parts, inventory, inventory_mode,
+                )
             elif task.kind == "component" and task.component in ("tyre", "rim", "hub"):
                 outcome = await run_component_task(
                     run_dir, task, parts, inventory, session, scene_id,
@@ -105,10 +127,15 @@ async def run_hierarchical_plan(
         report["reason"] = str(error)
     finally:
         components = report["components"].values()
-        report["paid_responses"] = sum(c.get("paid_responses", 0) for c in components)
-        report["settled_cost_usd"] = str(sum(
+        modelling_paid = sum(c.get("paid_responses", 0) for c in components)
+        modelling_cost = sum(
             (Decimal(c.get("settled_cost_usd", "0")) for c in components), Decimal("0.00"),
-        ))
+        )
+        report["modelling_paid_responses"] = modelling_paid
+        report["modelling_settled_cost_usd"] = str(modelling_cost)
+        report["paid_responses"] = modelling_paid + report.get("planning_responses", 0)
+        total_cost = modelling_cost + Decimal(report.get("planning_settled_cost_usd", "0"))
+        report["settled_cost_usd"] = str(total_cost)
         report["text_settled_cost_usd"] = report["settled_cost_usd"]
         report["vision_settled_cost_usd"] = "0"
         report["vision_responses"] = 0
@@ -118,8 +145,15 @@ async def run_hierarchical_plan(
             kind: component.get("corrections_applied", 0)
             for kind, component in report["components"].items()
         }
-        if session is None and report.get("status") == "success":
+        if session is not None and report.get("status") == "success":
+            tyre, rim = parts.get("tyre"), parts.get("rim")
+            if tyre is not None and rim is not None:
+                paths = await capture_target(session, [tyre.target, rim.target], run_dir)
+                report["previews"] = [path.name for path in paths]
+                report["preview_source"] = "blender_targeted_capture"
+        elif session is None and report.get("status") == "success":
             write_simulation_preview(run_dir / "angles_0.png")
+            report["preview_source"] = "simulation_placeholder_png"
         write_json(run_dir / "report.json", report)
     return report
 
@@ -146,11 +180,27 @@ def component_scene(component: str, session, scene_id, inventory):
     return factory(), instruction
 
 
+def annotate_attempt_observations(attempt, *, session):
+    geometry = attempt.get("geometry")
+    if isinstance(geometry, dict):
+        geometry["measurement_source"] = (
+            "analytical_simulation" if session is None else "blender_geometry_inspector"
+        )
+    if "delta_from_baseline" in attempt:
+        attempt["inventory_observation"] = {
+            "source": "simulated_registry" if session is None else "blender_snapshot",
+            "delta_from_baseline": attempt["delta_from_baseline"],
+            "note": "Inventory deltas do not prove mesh geometry; see geometry measurements.",
+        }
+
+
 async def run_component_task(
     run_dir, task, parts, inventory, session, scene_id, *,
     paid, approve, preflight, request_limits, report,
 ):
-    scene, instruction = component_scene(task.component, session, scene_id, inventory)
+    scene, _default = component_scene(task.component, session, scene_id, inventory)
+    bind_specification_to_scene(task, scene)
+    instruction = task.instruction
     parts[task.component] = scene
     expected_baseline = inventory.copy()
     component_report = await run_loop(
@@ -165,7 +215,8 @@ async def run_component_task(
         request_limits=request_limits,
     )
     for attempt in component_report.get("attempts") or []:
-        if attempt.get("geometry", {}).get("spec_matches"):
+        annotate_attempt_observations(attempt, session=session)
+        if session is None and attempt.get("geometry", {}).get("spec_matches"):
             rel = run_dir / task.component / f"attempt_{attempt['index']}" / "angles_0.png"
             write_simulation_preview(rel)
             attempt["previews"] = [f"attempt_{attempt['index']}/angles_0.png"]
@@ -189,21 +240,29 @@ async def run_component_task(
     }
 
 
-async def run_brake_discs(run_dir, task, parts, inventory):
+async def run_brake_discs(run_dir, task, parts, inventory, inventory_mode):
     hub = parts.get("hub")
     if hub is None or hub.target not in inventory:
         return {"status": "failed", "reason": "hub_missing"}
+    if task.specification.get("count") != 2:
+        return {"status": "failed", "reason": "unsupported_specification"}
     detail = simulated_brake_discs(inventory, hub.target, uuid.uuid4().hex[:8])
+    detail["inventory_observation"] = {
+        "source": inventory_mode,
+        "geometry_measured": False,
+        "note": "Brake discs registered in inventory only; no mesh geometry in this experiment.",
+    }
     write_json(run_dir / "brake_discs.json", detail)
     return {
         "status": detail["status"],
         "reason": "brake_discs_mounted",
         "verification": detail["verification"],
         "targets": detail["targets"],
+        "inventory_observation": detail["inventory_observation"],
     }
 
 
-async def run_assembly_verification(run_dir, parts, inventory, session):
+async def run_assembly_verification(run_dir, parts, inventory, session, inventory_mode):
     tyre, rim = parts.get("tyre"), parts.get("rim")
     if tyre is None or rim is None:
         return {"status": "failed", "reason": "wheel_components_missing"}
@@ -212,6 +271,13 @@ async def run_assembly_verification(run_dir, parts, inventory, session):
         return {"status": "failed", "reason": "inventory_incomplete"}
     samples = await assembly_points((tyre, rim))
     assembly = verify_fit((tyre, rim), samples)
+    assembly["measurement_source"] = (
+        "analytical_simulation" if session is None else "blender_wheel_samples"
+    )
+    assembly["inventory_observation"] = {
+        "source": inventory_mode,
+        "note": "Fit checks use measured wheel samples, not inventory names alone.",
+    }
     write_json(run_dir / "assembly.json", assembly)
     status = "success" if assembly.get("passed") else "failed"
     return {
@@ -219,4 +285,5 @@ async def run_assembly_verification(run_dir, parts, inventory, session):
         "reason": "assembly_verified" if status == "success" else "assembly_out_of_tolerance",
         "assembly_passed": assembly.get("passed"),
         "verification": {"assembly_passed": assembly.get("passed")},
+        "measurement_source": assembly["measurement_source"],
     }
