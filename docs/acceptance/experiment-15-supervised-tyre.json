@@ -1,0 +1,13 @@
+{
+  "criteria": [
+    "Default to an offline motorcycle tyre simulation without credentials, Blender mutations or paid calls",
+    "Validate bounded numeric model proposals and never execute model-supplied code",
+    "Create one unique tyre and restrict supervised corrections to that same run-owned object",
+    "Observe inventory, measure against the shared tyre specification, review fresh evidence and feed errors into correction",
+    "Stop immediately on deterministic success, budget denial, declined approval or unrecoverable failure, with at most two corrections",
+    "Require explicit approval for each paid request and reuse the existing gateway, spending limit and persistent ledger",
+    "Preserve a consolidated report with attempts, review decisions, measurements, spend and termination reason",
+    "Pass regression tests and verify a simulated-model correction in disposable Blender with no paid calls",
+    "Document usage, supervision, limitations and evidence for human review"
+  ]
+}
