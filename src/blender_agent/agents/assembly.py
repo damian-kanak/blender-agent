@@ -2,6 +2,7 @@
 from dataclasses import asdict
 from decimal import Decimal
 from pathlib import Path
+import time
 
 from blender_agent.agents.supervised import run_loop
 from blender_agent.blender.observation import capture_target
@@ -15,7 +16,8 @@ RIM_INSTRUCTION = (
 
 
 async def assemble(run_dir: Path, *, session=None, scene_id=None, paid=False,
-                   approve=lambda question: False):
+                   approve=lambda question: False, preflight=None):
+    started = time.perf_counter()
     run_dir.mkdir(parents=True, exist_ok=False)
     inventory = {}
     parts = (WheelPart(session, scene_id, inventory, "tyre"),
@@ -37,6 +39,7 @@ async def assemble(run_dir: Path, *, session=None, scene_id=None, paid=False,
             component = await run_loop(
                 run_dir / part.kind, component=part, instruction=instruction,
                 paid=paid, approve=approve, expected_baseline=expected,
+                preflight=preflight,
             )
             report["components"][part.kind] = component
             # Nested reports use paths relative to the assembly directory.
@@ -67,5 +70,17 @@ async def assemble(run_dir: Path, *, session=None, scene_id=None, paid=False,
         report["settled_cost_usd"] = str(sum(
             (Decimal(c["settled_cost_usd"]) for c in components), Decimal("0.00")
         ))
+        report["input_tokens"] = sum(c.get("input_tokens", 0) for c in components)
+        report["output_tokens"] = sum(c.get("output_tokens", 0) for c in components)
+        report["modelling_seconds"] = sum(c.get("modelling_seconds", 0) for c in components)
+        report["elapsed_seconds"] = time.perf_counter() - started
+        report["corrections"] = {
+            kind: component.get("corrections_applied", 0)
+            for kind, component in report["components"].items()
+        }
+        snapshots = [c["pricing_preflight"] for c in components if "pricing_preflight" in c]
+        if snapshots:
+            report["pricing_preflight"] = snapshots[0]
+            report["pricing_preflights"] = snapshots
         write_json(run_dir / "report.json", report)
     return report

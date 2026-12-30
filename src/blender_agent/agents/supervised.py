@@ -3,19 +3,59 @@ from dataclasses import asdict
 from decimal import Decimal
 import json
 from pathlib import Path
+import time
 
 from blender_agent.agents.modeller import configured_gateway
 from blender_agent.agents.reviewer import MockReviewProvider, ReviewerAgent, ReviewRequest
 from blender_agent.blender.experimental_tyre import TyreScene
 from blender_agent.blender.observation import capture_target, scene_delta
 from blender_agent.blender.orchestration import INSTRUCTION, write_json
-from blender_agent.budget.pricing import BudgetExceeded
+from blender_agent.budget.pricing import BudgetExceeded, ModelPricing
+from blender_agent.llm.token_estimator import TokenEstimator
 
 MAX_CORRECTIONS = 2
+MAX_OUTPUT_TOKENS = 512
 
 
 class Declined(Exception):
     pass
+
+
+def proposal_prompt(instruction, scene, feedback=None):
+    dimensions = scene.dimension_type
+    prompt = (instruction + " Return only JSON with absolute numeric fields "
+              f"diameter_m in {dimensions.diameter_range} and width_m in "
+              f"{dimensions.width_range}. No code or markdown.")
+    if feedback:
+        prompt += "\nCorrect the measured error (actual minus expected): " + json.dumps(feedback)
+    return prompt
+
+
+def quote_paid_request(prompt, preflight, max_output_tokens=MAX_OUTPUT_TOKENS):
+    snapshot = preflight()
+    pricing = ModelPricing(Decimal(snapshot["input_rate"]), Decimal(snapshot["output_rate"]))
+    estimated_input_tokens = TokenEstimator().estimate(prompt)
+    estimated_cost = pricing.calculate(estimated_input_tokens, max_output_tokens)
+    available = Decimal(snapshot["available_usd"])
+    quote = {
+        **snapshot,
+        "estimated_input_tokens": estimated_input_tokens,
+        "max_output_tokens": max_output_tokens,
+        "estimated_cost_usd": str(estimated_cost),
+    }
+    if estimated_cost > available:
+        raise BudgetExceeded("Estimated request cost exceeds remaining usable budget")
+    return quote
+
+
+def apply_verified_pricing(gateway, snapshot):
+    verified = ModelPricing(Decimal(snapshot["input_rate"]), Decimal(snapshot["output_rate"]))
+    if (gateway.model != snapshot["model"]
+            or gateway.pricing.input_rate != verified.input_rate
+            or gateway.pricing.output_rate != verified.output_rate):
+        raise ValueError("Gateway pricing is inconsistent with verified configuration")
+    gateway.pricing = verified
+    return gateway
 
 
 def simulated_proposal(feedback):
@@ -29,34 +69,79 @@ def simulated_proposal(feedback):
 
 
 class Planner:
-    def __init__(self, paid, approve):
+    def __init__(self, paid, approve, preflight=None):
         self.paid = paid
         self.approve = approve
+        self.preflight = preflight
+        self.preflight_report = None
         self.gateway = None
         self.cost = Decimal("0.00")
         self.responses = 0
+        self.input_tokens = 0
+        self.output_tokens = 0
+        self.modelling_seconds = 0.0
+        self.last_request = None
 
     async def propose(self, feedback, scene, instruction):
+        self.last_request = None
         if not self.paid:
+            started = time.perf_counter()
             if feedback is None and scene.initial_proposal is not None:
-                return json.dumps(asdict(scene.initial_proposal))
-            return simulated_proposal(feedback)
-        dimensions = scene.dimension_type
-        prompt = (instruction + " Return only JSON with absolute numeric fields "
-                  f"diameter_m in {dimensions.diameter_range} and width_m in "
-                  f"{dimensions.width_range}. No code or markdown.")
-        if feedback:
-            prompt += "\nCorrect the measured error (actual minus expected): " + json.dumps(feedback)
-        if not self.approve("Read API configuration and authorize one billed text request "
-                            "for component parameters (maximum 512 output tokens)?"):
+                text = json.dumps(asdict(scene.initial_proposal))
+            else:
+                text = simulated_proposal(feedback)
+            elapsed = time.perf_counter() - started
+            self.modelling_seconds += elapsed
+            self.last_request = {
+                "source": "simulation", "input_tokens": 0, "output_tokens": 0,
+                "settled_cost_usd": "0.00", "modelling_seconds": elapsed,
+            }
+            return text
+        prompt = proposal_prompt(instruction, scene, feedback)
+        quote = None
+        if self.preflight is not None:
+            quote = quote_paid_request(prompt, self.preflight)
+            print(f"Remaining usable budget: ${quote['available_usd']}")
+            print(f"Estimated request cost: ${quote['estimated_cost_usd']}")
+            question = (
+                f"Remaining usable budget ${quote['available_usd']}. "
+                f"Estimated request cost ${quote['estimated_cost_usd']} "
+                f"({quote['estimated_input_tokens']} estimated input tokens, "
+                f"{MAX_OUTPUT_TOKENS} max output tokens). "
+                "Authorize one billed text request for component parameters?"
+            )
+        else:
+            question = ("Read API configuration and authorize one billed text request "
+                        "for component parameters (maximum 512 output tokens)?")
+        if not self.approve(question):
             raise Declined
+        started = time.perf_counter()
+        if self.preflight is not None:
+            self.preflight_report = self.preflight()
         if self.gateway is None:
             self.gateway = configured_gateway()
+            if self.preflight_report is not None:
+                apply_verified_pricing(self.gateway, self.preflight_report)
+        elif self.preflight_report is not None:
+            apply_verified_pricing(self.gateway, self.preflight_report)
         response = await self.gateway.generate(
-            agent="modeller", prompt=prompt, max_output_tokens=512
+            agent="modeller", prompt=prompt, max_output_tokens=MAX_OUTPUT_TOKENS
         )
+        cost = self.gateway.pricing.calculate(response.input_tokens, response.output_tokens)
+        elapsed = time.perf_counter() - started
         self.responses += 1
-        self.cost += self.gateway.pricing.calculate(response.input_tokens, response.output_tokens)
+        self.cost += cost
+        self.input_tokens += response.input_tokens
+        self.output_tokens += response.output_tokens
+        self.modelling_seconds += elapsed
+        self.last_request = {
+            "source": "model", "input_tokens": response.input_tokens,
+            "output_tokens": response.output_tokens, "settled_cost_usd": str(cost),
+            "modelling_seconds": elapsed,
+        }
+        if quote is not None:
+            self.last_request["estimated_cost_usd"] = quote["estimated_cost_usd"]
+            self.last_request["available_usd"] = quote["available_usd"]
         return response.text
 
 
@@ -68,12 +153,14 @@ async def review(scene, folder, after, delta, instruction):
 
 
 async def run_loop(run_dir: Path, *, session=None, paid=False, approve=lambda question: False,
-                   component=None, instruction=INSTRUCTION, expected_baseline=None):
+                   component=None, instruction=INSTRUCTION, expected_baseline=None,
+                   preflight=None):
     """A new run owns one target. No rollback or retry after an uncertain mutation."""
+    started = time.perf_counter()
     run_dir.mkdir(parents=True, exist_ok=False)
     scene = component if component is not None else TyreScene(session)
     session = scene.session
-    planner = Planner(paid, approve)
+    planner = Planner(paid, approve, preflight=preflight)
     report = {
         "run_id": run_dir.name, "target": scene.target, "instruction": instruction,
         "scene_mode": "blender" if session is not None else "simulation",
@@ -98,6 +185,8 @@ async def run_loop(run_dir: Path, *, session=None, paid=False, approve=lambda qu
             report["attempts"].append(attempt)
             report["stage"] = "model"
             proposal = await planner.propose(feedback, scene, instruction)
+            if planner.last_request is not None:
+                attempt["model"] = planner.last_request
             report["stage"] = "validate"
             dimensions = scene.dimension_type.parse(proposal)
             attempt["proposal"] = asdict(dimensions)
@@ -162,6 +251,12 @@ async def run_loop(run_dir: Path, *, session=None, paid=False, approve=lambda qu
     finally:
         report["paid_responses"] = planner.responses
         report["settled_cost_usd"] = str(planner.cost)
+        report["input_tokens"] = planner.input_tokens
+        report["output_tokens"] = planner.output_tokens
+        report["modelling_seconds"] = planner.modelling_seconds
+        report["elapsed_seconds"] = time.perf_counter() - started
+        if planner.preflight_report is not None:
+            report["pricing_preflight"] = planner.preflight_report
         if planner.gateway is not None:
             try:
                 totals = planner.gateway.ledger.totals()
