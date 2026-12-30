@@ -63,10 +63,13 @@ async def main():
             provider = SimulatedVisionProvider()
 
         before = ledger.totals()["spent"]
-        report = await VisualReviewer(VisionGateway(provider, ledger, limit)).review(prompt, image)
+        report, usage = await VisualReviewer(
+            VisionGateway(provider, ledger, limit),
+        ).review(prompt, image)
         totals = ledger.totals()
         payload = {
             **asdict(report),
+            **usage,
             "mode": "live_model_opinion" if args.live else "simulation_not_assessed",
             "model": MODEL,
             "target": args.target,

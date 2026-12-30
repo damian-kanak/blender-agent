@@ -69,8 +69,10 @@ class VisionTests(unittest.TestCase):
 
     def test_actual_cost_settled_and_image_handoff(self):
         p = Provider()
-        report = asyncio.run(VisualReviewer(VisionGateway(p, self.ledger, Decimal("0.09")))
-                             .review(self.prompt, self.image))
+        report, _usage = asyncio.run(
+            VisualReviewer(VisionGateway(p, self.ledger, Decimal("0.09")))
+            .review(self.prompt, self.image),
+        )
         self.assertEqual(report.verdict, "uncertain")
         self.assertEqual(p.image, self.image)
         self.assertEqual(p.cap, MAX_OUTPUT_TOKENS)
@@ -79,8 +81,10 @@ class VisionTests(unittest.TestCase):
     def test_invalid_json_still_charged(self):
         p = Provider(VisionResponse("bad json", 1800, 100))
         with self.assertRaises(ValueError):
-            asyncio.run(VisualReviewer(VisionGateway(p, self.ledger, Decimal("0.09")))
-                        .review(self.prompt, self.image))
+            asyncio.run(
+                VisualReviewer(VisionGateway(p, self.ledger, Decimal("0.09")))
+                .review(self.prompt, self.image),
+            )
         self.assertEqual(self.ledger.totals()["spent"], Decimal("0.0018"))
 
     def test_incomplete_response_settled(self):
