@@ -15,8 +15,8 @@ from blender_agent.llm.gateway import ModelGateway
 from blender_agent.llm.openai_provider import OpenAIProvider
 
 
-async def main():
-
+def configured_gateway():
+    """Shared text provider, prices and persistent spending limit."""
     config = load_config()
 
     provider = OpenAIProvider(
@@ -24,7 +24,7 @@ async def main():
         model=config["OPENAI_MODEL"]
     )
 
-    gateway = ModelGateway(
+    return ModelGateway(
         provider=provider,
         ledger=SpendingLedger(LEDGER_PATH),
         pricing=ModelPricing(
@@ -35,6 +35,9 @@ async def main():
         limit=Decimal(config["OPENAI_BUDGET_USD"]) * Decimal("0.90")
     )
 
+
+async def main():
+    gateway = configured_gateway()
     validator = CodeValidator()
 
     server = StdioServerParameters(
