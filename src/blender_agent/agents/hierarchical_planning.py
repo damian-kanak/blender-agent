@@ -2,22 +2,20 @@
 from decimal import Decimal
 from pathlib import Path
 import time
-import uuid
-
 from blender_agent.agents.assembly import RIM_INSTRUCTION
 from blender_agent.agents.supervised import run_loop
 from blender_agent.blender.front_wheel import (
     BRAKE_DISCS_INSTRUCTION,
+    BrakeDiscScene,
     HUB_INSTRUCTION,
     HubScene,
-    simulated_brake_discs,
 )
 from blender_agent.blender.observation import capture_target
 from blender_agent.blender.orchestration import INSTRUCTION, write_json
 from blender_agent.blender.wheel import RimScene, WheelPart, assembly_points, verify_fit
 from blender_agent.planning.planner_agent import PlannerAgent
 from blender_agent.planning.providers import MOTORCYCLE_FRONT_WHEEL
-from blender_agent.planning.specifications import bind_specification_to_scene
+from blender_agent.planning.specifications import bind_brake_disc_scene, bind_specification_to_scene
 from blender_agent.planning.task_graph import PlanningError, TaskSpec
 
 MINIMAL_PNG = b"\x89PNG\r\n\x1a\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\nIDATx\x9cc\x00\x01\x00\x00\x05\x00\x01\r\n-\xdb\x00\x00\x00\x00IEND\xaeB`\x82"
@@ -113,7 +111,9 @@ async def run_hierarchical_plan(
                     report["assembly"] = {"passed": outcome["assembly_passed"]}
             elif task.component == "brake_discs":
                 outcome = await run_brake_discs(
-                    run_dir, task, parts, inventory, inventory_mode,
+                    run_dir, task, parts, inventory, session, scene_id, inventory_mode,
+                    paid=paid, approve=approve, preflight=preflight,
+                    request_limits=request_limits, report=report,
                 )
             elif task.kind == "component" and task.component in ("tyre", "rim", "hub"):
                 outcome = await run_component_task(
@@ -246,25 +246,68 @@ async def run_component_task(
     }
 
 
-async def run_brake_discs(run_dir, task, parts, inventory, inventory_mode):
+async def run_brake_discs(
+    run_dir, task, parts, inventory, session, scene_id, inventory_mode, *,
+    paid, approve, preflight, request_limits, report,
+):
     hub = parts.get("hub")
     if hub is None or hub.target not in inventory:
         return {"status": "failed", "reason": "hub_missing"}
     if task.specification.get("count") != 2:
         return {"status": "failed", "reason": "unsupported_specification"}
-    detail = simulated_brake_discs(inventory, hub.target, uuid.uuid4().hex[:8])
-    detail["inventory_observation"] = {
-        "source": inventory_mode,
-        "geometry_measured": False,
-        "note": "Brake discs registered in inventory only; no mesh geometry in this experiment.",
+    targets = []
+    status = "success"
+    reason = "brake_discs_mounted"
+    for side in ("left", "right"):
+        scene = BrakeDiscScene(session, scene_id, inventory, side)
+        bind_brake_disc_scene(task, scene, side)
+        key = f"brake_disc_{side}"
+        parts[key] = scene
+        component_report = await run_loop(
+            run_dir / key,
+            component=scene,
+            instruction=task.instruction,
+            session=session,
+            paid=paid,
+            approve=approve,
+            expected_baseline=inventory.copy(),
+            preflight=preflight,
+            request_limits=request_limits,
+        )
+        for attempt in component_report.get("attempts") or []:
+            annotate_attempt_observations(attempt, session=session)
+            if session is None and attempt.get("geometry", {}).get("spec_matches"):
+                rel = run_dir / key / f"attempt_{attempt['index']}" / "angles_0.png"
+                write_simulation_preview(rel)
+                attempt["previews"] = [f"attempt_{attempt['index']}/angles_0.png"]
+        if component_report["status"] != "success":
+            status = component_report["status"]
+            reason = component_report.get("reason", f"brake_disc_{side}_failed")
+        if component_report["status"] == "success":
+            inventory.update(await scene.inventory())
+        targets.append(scene.target)
+        report["components"][key] = component_report
+    summary = {
+        "status": status,
+        "targets": targets,
+        "mounted_on": hub.target,
+        "disc_count": len(targets),
+        "geometry_measured": status == "success",
     }
-    write_json(run_dir / "brake_discs.json", detail)
+    write_json(run_dir / "brake_discs.json", summary)
     return {
-        "status": detail["status"],
-        "reason": "brake_discs_mounted",
-        "verification": detail["verification"],
-        "targets": detail["targets"],
-        "inventory_observation": detail["inventory_observation"],
+        "status": status,
+        "reason": reason,
+        "disc_count": len(targets),
+        "targets": targets,
+        "verification": {
+            "disc_count": len(targets) == 2,
+            "mounted_on_hub": hub.target in inventory,
+        },
+        "inventory_observation": {
+            "source": inventory_mode,
+            "geometry_measured": status == "success",
+        },
     }
 
 

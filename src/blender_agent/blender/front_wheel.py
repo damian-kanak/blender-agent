@@ -28,18 +28,13 @@ class HubScene(WheelPart):
     profile = ((0.06, -0.04), (0.06, 0.04))
 
 
-def simulated_brake_discs(inventory, hub_target, owner_prefix):
-    """Register two brake disc meshes in offline simulation inventory."""
-    left = f"{owner_prefix}_brake_disc_left"
-    right = f"{owner_prefix}_brake_disc_right"
-    if left in inventory or right in inventory:
-        raise RuntimeError("Brake disc targets already exist")
-    inventory[left] = "MESH"
-    inventory[right] = "MESH"
-    return {
-        "status": "success",
-        "targets": [left, right],
-        "mounted_on": hub_target,
-        "disc_count": 2,
-        "verification": {"disc_count": True, "mounted_on_hub": True},
-    }
+class BrakeDiscDimensions(Dimensions):
+    diameter_range = (0.20, 0.35)
+    width_range = (0.002, 0.015)
+
+
+class BrakeDiscScene(WheelPart):
+    spec = TyreSpec(extents_m=(0.28, 0.005, 0.28))
+    dimension_type = BrakeDiscDimensions
+    initial_proposal = BrakeDiscDimensions(0.28, 0.005)
+    profile = ((0.14, -0.0025), (0.14, 0.0025))

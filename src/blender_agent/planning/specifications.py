@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from blender_agent.blender.experimental_tyre import Dimensions
-from blender_agent.blender.front_wheel import HubDimensions
+from blender_agent.blender.front_wheel import BrakeDiscDimensions, HubDimensions
 from blender_agent.blender.geometry import TyreSpec
 from blender_agent.blender.wheel import RimDimensions
 from blender_agent.planning.task_graph import PlanningError, TaskSpec
@@ -77,6 +77,8 @@ def dimensions_from_specification(task: TaskSpec):
         dims = RimDimensions(spec["outside_diameter_m"], spec["width_m"])
     elif task.component == "hub":
         dims = HubDimensions(spec["outside_diameter_m"], spec["width_m"])
+    elif task.component == "brake_discs":
+        dims = BrakeDiscDimensions(spec["diameter_m"], spec["thickness_m"])
     else:
         return None
     return dims
@@ -99,7 +101,23 @@ def acceptance_specification(task: TaskSpec) -> TyreSpec | None:
         diameter = spec["outside_diameter_m"]
         width = spec["width_m"]
         return TyreSpec(extents_m=(diameter, width, diameter))
+    if task.component == "brake_discs":
+        diameter = spec["diameter_m"]
+        thickness = spec["thickness_m"]
+        return TyreSpec(extents_m=(diameter, thickness, diameter))
     return None
+
+
+def bind_brake_disc_scene(task: TaskSpec, scene, side: str):
+    bind_specification_to_scene(task, scene)
+    axial_offset = 0.03 if side == "left" else -0.03
+    acceptance = acceptance_specification(task)
+    if acceptance is not None:
+        scene.spec = TyreSpec(
+            extents_m=acceptance.extents_m,
+            center_m=(2.0, axial_offset, 0.30),
+        )
+    return scene
 
 
 def bind_specification_to_scene(task: TaskSpec, scene):
