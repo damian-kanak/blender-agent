@@ -1,0 +1,9 @@
+{
+  "criteria": [
+    "Require a standalone checklist commit before implementation and reject later checklist edits",
+    "Require exact current-commit evidence for every predefined criterion and reject missing or failed checks",
+    "Assign implementation, testing, verification and PR handoff to the lead coding agent and final merge to the human owner",
+    "Require explicit human approval for abandoned experiment deletion and permit ID reuse only after local and remote conflicts are gone",
+    "Document the workflow and pass the regression suite"
+  ]
+}
