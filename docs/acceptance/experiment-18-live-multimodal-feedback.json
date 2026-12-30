@@ -1,0 +1,12 @@
+{
+  "criteria": [
+    "Execute text proposals in an isolated Blender scene and capture fresh four-view evidence for multimodal review",
+    "Combine deterministic inventory review, geometry inspector measurements and visual reviewer findings in one attempt report",
+    "Keep visual verdicts and opinions separate from verified geometry acceptance and numeric correction decisions",
+    "Exercise the bounded correction path using a controlled undersized first proposal with at most two corrections",
+    "Verify and quote text and vision costs before any paid request while preserving the shared production ledger",
+    "Default to offline simulation with zero paid requests and no credential access",
+    "Produce a consolidated execution report with component attempts, measurements, multimodal findings, spending and stop reasons",
+    "Pass regression tests for offline multimodal wheel assembly and documented limitations for human review"
+  ]
+}
