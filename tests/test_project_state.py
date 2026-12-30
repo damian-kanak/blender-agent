@@ -133,3 +133,57 @@ def test_report_does_not_follow_symlink(repo):
     assert error.value.returncode == 2
     assert path.is_symlink()
     assert (repo / ".gitignore").read_text() == "output/\n"
+
+
+@pytest.mark.parametrize("kind", ["staged", "unstaged", "untracked"])
+def test_dirty_linked_tree_is_distinct_from_current(repo, tmp_path, kind):
+    linked = tmp_path / "linked checkout"
+    git(repo, "worktree", "add", "-b", "feature", str(linked))
+    clean = json.loads(run(repo))
+    assert "multiple_worktrees" in clean["issues"]
+    assert "dirty_linked_worktree" not in clean["issues"]
+    assert all(tree["dirty"] is False for tree in clean["worktrees"])
+
+    path = linked / ("new file" if kind == "untracked" else ".gitignore")
+    path.write_text("local edits")
+    if kind == "staged":
+        git(linked, "add", ".gitignore")
+    before = git(linked, "status", "--porcelain")
+    first = run(repo)
+    assert first == run(repo)
+    report = json.loads(first)
+    assert report["dirty"] is False and report["changes"] == []
+    assert "dirty_linked_worktree" in report["issues"]
+    assert "dirty_worktree" not in report["issues"]
+    for tree in report["worktrees"]:
+        assert tree["dirty"] is (not tree["current"])
+    assert git(linked, "status", "--porcelain") == before
+    assert path.read_text() == "local edits"
+    reverse = json.loads(run(linked))
+    assert "dirty_worktree" in reverse["issues"]
+    assert "dirty_linked_worktree" not in reverse["issues"]
+
+
+def test_inaccessible_worktree_is_unknown_and_preserved(repo, tmp_path):
+    linked = tmp_path / "unavailable"
+    git(repo, "worktree", "add", "--detach", str(linked))
+    linked.rename(tmp_path / "offline")
+    before = git(repo, "worktree", "list", "--porcelain")
+    report = json.loads(run(repo))
+    assert {"multiple_worktrees", "worktree_status_unknown", "prunable_worktree"} <= set(report["issues"])
+    assert "dirty_linked_worktree" not in report["issues"]
+    assert report["dirty"] is False
+    other, = [tree for tree in report["worktrees"] if not tree["current"]]
+    assert other["dirty"] is None
+    assert not linked.exists()
+    assert git(repo, "worktree", "list", "--porcelain") == before
+
+
+def test_replaced_checkout_is_not_mistaken_for_clean_worktree(repo, tmp_path):
+    linked = tmp_path / "replaced"
+    git(repo, "worktree", "add", "--detach", str(linked))
+    linked.rename(tmp_path / "original")
+    git(repo, "init", "-b", "different", str(linked))
+    report = json.loads(run(repo))
+    assert "worktree_status_unknown" in report["issues"]
+    assert [w["dirty"] for w in report["worktrees"] if not w["current"]] == [None]

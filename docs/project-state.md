@@ -18,9 +18,19 @@ completed, even with issues. Exit 2 indicates a command or inspection error.
 ## Reading the report
 
 - `branch` is null on detached HEAD. `commit` is the full Git object ID.
-  `worktrees` lists paths, branches, commits and the current checkout.
-  `changes` contains sorted Git porcelain XY entries for the current checkout,
-  including untracked files. Ignored files are excluded.
+  `worktrees` lists registered paths in sorted order with each branch, commit,
+  current-checkout flag and `dirty` value. Staged, unstaged and untracked files
+  count as changes. Ignored files are excluded.
+- Each `dirty` value is `true` for changes, `false` for a verified clean checkout,
+  or `null` for unknown. Missing or inaccessible paths, a different repository
+  at the registered path, and failed or warning-producing Git status checks
+  give unknown. Top-level `dirty` and `changes` cover only the current checkout.
+  `changes` contains sorted Git porcelain XY entries or `null` on status failure.
+- `multiple_worktrees` flags more than one registration even if all are clean.
+  `dirty_worktree` flags changes here and `dirty_linked_worktree` flags changes
+  elsewhere. `worktree_status_unknown` flags any unknown result. Inspect the
+  individual entries for affected paths. `prunable_worktree` is independent.
+  The inspector never prunes, repairs or switches worktrees.
 - `remote.source` is cached by default. Counts compare HEAD with the configured
   upstream, falling back to origin and the same branch name. A cached match
   can be out of date. With `--online`, Git reads the advertised branch tip

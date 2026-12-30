@@ -9,27 +9,57 @@ import sys
 from tempfile import NamedTemporaryFile
 
 
-def command(root, *args):
-    return subprocess.check_output(
-        args, cwd=root, stderr=subprocess.DEVNULL, timeout=20,
+def command(root, *args, reject_warnings=False):
+    result = subprocess.run(
+        args, cwd=root, capture_output=True, check=True, timeout=20,
         env={**os.environ, "GIT_NO_LAZY_FETCH": "1", "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0",
              "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1"},
-    ).decode("utf-8", "surrogateescape").rstrip("\n")
+    )
+    # Git can exit successfully even when it cannot enumerate part of a tree.
+    if reject_warnings and result.stderr:
+        raise subprocess.SubprocessError("Incomplete worktree status")
+    return result.stdout.decode("utf-8", "surrogateescape").rstrip("\n")
 
 
 def git(root, *args):
     return command(root, "git", "--no-optional-locks", *args)
 
 
-def worktrees(root):
+def changes_at(path):
+    try:
+        raw = command(path, "git", "--no-optional-locks", "status", "--porcelain=v1",
+                      "--no-renames", "-z", "-uall", reject_warnings=True)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return sorted(raw.rstrip("\0").split("\0")) if raw else []
+
+
+def linked_dirty(path, common):
+    try:
+        # A stale registration may point inside a parent repo or at another clone.
+        identity = git(path, "rev-parse", "--show-toplevel", "--path-format=absolute",
+                       "--git-common-dir")
+        if identity != f"{path}\n{common}":
+            return None
+    except (OSError, subprocess.SubprocessError):
+        return None
+    changes = changes_at(path)
+    return None if changes is None else bool(changes)
+
+
+def worktrees(root, current_dirty):
+    common = git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
     records = git(root, "worktree", "list", "--porcelain", "-z")
     result = []
     for record in records.strip("\0").split("\0\0"):
         fields = dict(item.partition(" ")[::2] for item in record.split("\0"))
+        path = Path(fields["worktree"])
+        current = path == root
+        dirty = current_dirty if current else linked_dirty(path, common)
         result.append({
             "path": fields["worktree"], "commit": fields.get("HEAD"),
             "branch": fields.get("branch", "").removeprefix("refs/heads/") or None,
-            "current": Path(fields["worktree"]).resolve() == root,
+            "current": current, "dirty": dirty,
             "prunable": "prunable" in fields,
         })
     return sorted(result, key=lambda row: row["path"])
@@ -133,16 +163,22 @@ def inspect(root, online=False):
     root = root.resolve()
     head = git(root, "rev-parse", "--verify", "HEAD")
     branch = git(root, "branch", "--show-current") or None
-    raw = git(root, "status", "--porcelain=v1", "--no-renames", "-z", "-uall")
-    changes = sorted(raw.rstrip("\0").split("\0")) if raw else []
-    trees = worktrees(root)
+    changes = changes_at(root)
+    dirty = None if changes is None else bool(changes)
+    trees = worktrees(root, dirty)
     remote = remote_state(root, branch, head, online)
     pr = pull_request(root, branch, head, online)
     records = {kind: evidence(root / "output" / "evidence" / (kind + ".json"), head)
                for kind in ("tests", "acceptance")}
     issues = []
-    if changes:
+    if dirty:
         issues.append("dirty_worktree")
+    if len(trees) > 1:
+        issues.append("multiple_worktrees")
+    if any(tree["dirty"] and not tree["current"] for tree in trees):
+        issues.append("dirty_linked_worktree")
+    if any(tree["dirty"] is None for tree in trees):
+        issues.append("worktree_status_unknown")
     if not branch:
         issues.append("detached_head")
     elif not remote.get("upstream"):
@@ -167,7 +203,7 @@ def inspect(root, online=False):
             issues.append(kind + "_" + record["result"])
     if git(root, "rev-parse", "--verify", "HEAD") != head:
         raise ValueError("HEAD changed during inspection; repeat the command")
-    return {"branch": branch, "commit": head, "dirty": bool(changes), "changes": changes,
+    return {"branch": branch, "commit": head, "dirty": dirty, "changes": changes,
             "worktrees": trees, "remote": remote, "pr": pr, "evidence": records,
             "unverified_orchestration": legacy_runs(root), "issues": issues}
 
