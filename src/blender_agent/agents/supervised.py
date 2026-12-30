@@ -6,6 +6,7 @@ from pathlib import Path
 import time
 
 from blender_agent.agents.modeller import configured_gateway
+from blender_agent.agents.multimodal_review import multimodal_review
 from blender_agent.agents.reviewer import MockReviewProvider, ReviewerAgent, ReviewRequest
 from blender_agent.blender.experimental_tyre import TyreScene
 from blender_agent.blender.observation import capture_target, scene_delta
@@ -154,9 +155,12 @@ async def review(scene, folder, after, delta, instruction):
 
 async def run_loop(run_dir: Path, *, session=None, paid=False, approve=lambda question: False,
                    component=None, instruction=INSTRUCTION, expected_baseline=None,
-                   preflight=None):
+                   preflight=None, multimodal=False, visual_reviewer=None,
+                   approve_vision=None):
     """A new run owns one target. No rollback or retry after an uncertain mutation."""
     started = time.perf_counter()
+    if approve_vision is None:
+        approve_vision = approve
     run_dir.mkdir(parents=True, exist_ok=False)
     scene = component if component is not None else TyreScene(session)
     session = scene.session
@@ -222,10 +226,22 @@ async def run_loop(run_dir: Path, *, session=None, paid=False, approve=lambda qu
             geometry = await scene.measure()
             attempt["geometry"] = geometry
             report["stage"] = "review"
-            inventory = await review(scene, folder, after, delta, instruction)
-            attempt["review"] = asdict(inventory)
-            if not inventory.inventory_passed:
-                raise RuntimeError("Inventory review rejected")
+            if multimodal:
+                multimodal_result = await multimodal_review(
+                    scene, folder, geometry, instruction,
+                    visual_reviewer=visual_reviewer if session is not None else None,
+                    approve_vision=approve_vision,
+                )
+                attempt["multimodal_review"] = multimodal_result
+                attempt["review"] = multimodal_result["inventory"]
+                report["visual_status"] = multimodal_result["combined"]["visual_status"]
+                if not multimodal_result["combined"]["inventory_passed"]:
+                    raise RuntimeError("Inventory review rejected")
+            else:
+                inventory = await review(scene, folder, after, delta, instruction)
+                attempt["review"] = asdict(inventory)
+                if not inventory.inventory_passed:
+                    raise RuntimeError("Inventory review rejected")
             if geometry["spec_matches"]:
                 attempt["decision"] = "accept_dimensions"
                 reason = "tyre_spec_matches" if component is None else "component_spec_matches"

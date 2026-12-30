@@ -16,7 +16,8 @@ RIM_INSTRUCTION = (
 
 
 async def assemble(run_dir: Path, *, session=None, scene_id=None, paid=False,
-                   approve=lambda question: False, preflight=None):
+                   approve=lambda question: False, preflight=None, multimodal=False,
+                   visual_reviewer=None, approve_vision=None):
     started = time.perf_counter()
     run_dir.mkdir(parents=True, exist_ok=False)
     inventory = {}
@@ -39,7 +40,8 @@ async def assemble(run_dir: Path, *, session=None, scene_id=None, paid=False,
             component = await run_loop(
                 run_dir / part.kind, component=part, instruction=instruction,
                 paid=paid, approve=approve, expected_baseline=expected,
-                preflight=preflight,
+                preflight=preflight, multimodal=multimodal,
+                visual_reviewer=visual_reviewer, approve_vision=approve_vision,
             )
             report["components"][part.kind] = component
             # Nested reports use paths relative to the assembly directory.
