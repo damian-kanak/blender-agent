@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from blender_agent.blender.experimental_tyre import Dimensions
 from blender_agent.blender.front_wheel import HubDimensions
+from blender_agent.blender.geometry import TyreSpec
 from blender_agent.blender.wheel import RimDimensions
 from blender_agent.planning.task_graph import PlanningError, TaskSpec
 
@@ -81,8 +82,31 @@ def dimensions_from_specification(task: TaskSpec):
     return dims
 
 
+def acceptance_specification(task: TaskSpec) -> TyreSpec | None:
+    spec = task.specification
+    if task.component == "tyre":
+        diameter = spec["outside_diameter_m"]
+        width = spec["width_m"]
+        return TyreSpec(
+            extents_m=(diameter, width, diameter),
+            center_m=tuple(spec["centre_m"]),
+        )
+    if task.component == "rim":
+        diameter = spec["outside_diameter_m"]
+        width = spec["width_m"]
+        return TyreSpec(extents_m=(diameter, width, diameter))
+    if task.component == "hub":
+        diameter = spec["outside_diameter_m"]
+        width = spec["width_m"]
+        return TyreSpec(extents_m=(diameter, width, diameter))
+    return None
+
+
 def bind_specification_to_scene(task: TaskSpec, scene):
     dims = dimensions_from_specification(task)
     if dims is not None:
         scene.initial_proposal = dims
+    acceptance = acceptance_specification(task)
+    if acceptance is not None:
+        scene.spec = acceptance
     return scene

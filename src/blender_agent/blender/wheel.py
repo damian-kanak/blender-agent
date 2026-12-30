@@ -35,14 +35,7 @@ class WheelPart(TyreScene):
             self.simulated_inventory[self.target] = "MESH"
 
     def simulated_points(self):
-        # Same indexed cross-section as the Blender mesh, scaled by the proposal.
-        diameter, width, _ = self.spec.extents_m
-        radial = self.dimensions.diameter_m / diameter
-        axial = self.dimensions.width_m / width
-        x, y, z = self.spec.center_m
-        return [(x + r * radial * math.cos(math.tau * i / SECTIONS), y + offset * axial,
-                 z + r * radial * math.sin(math.tau * i / SECTIONS))
-                for i in range(SECTIONS) for r, offset in self.profile]
+        return self.simulated_profile_points()
 
 
 class RimScene(WheelPart):
