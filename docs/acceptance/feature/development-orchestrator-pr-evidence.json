@@ -1,0 +1,13 @@
+{
+  "modelling_experiment": false,
+  "criteria": [
+    "Require current-commit test evidence before finish and reject stale or failed regression results",
+    "Require current-commit acceptance evidence with every checklist criterion marked true",
+    "For modelling experiments verify PR description embeds visual evidence URLs cross-checked against pr_evidence.json",
+    "For modelling experiments verify geometry verification, API usage costs, execution time and known limitations in pr_evidence.json against local run artifacts",
+    "Skip mandatory visual PR evidence for non-modelling branches such as feature and orchestrator work",
+    "Block finish when mandatory modelling PR evidence is missing, stale or inconsistent with the open PR body",
+    "Document PR evidence format and orchestrator behaviour in AGENTS.md and the development orchestrator guide",
+    "Pass regression tests covering modelling and non-modelling finish gates without paid API calls"
+  ]
+}
