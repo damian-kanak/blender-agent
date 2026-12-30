@@ -1,0 +1,59 @@
+# Project State Inspector
+
+Run from a checkout with a commit, Python 3.11+ and Git. No editor, Blender,
+model provider or project dependencies are required.
+
+```sh
+python3 tools/project_state.py
+python3 tools/project_state.py --online --write
+```
+
+The first command prints one compact JSON object. The second also refreshes
+`output/project_state.json` and queries the remote and GitHub. The flags are
+independent. Only `--write` publishes a file. It atomically replaces the generated
+report under ignored `output/`. The inspector never fetches, switches branches,
+cleans files, runs tests or repairs discrepancies. Exit 0 means inspection
+completed, even with issues. Exit 2 indicates a command or inspection error.
+
+## Reading the report
+
+- `branch` is null on detached HEAD. `commit` is the full Git object ID.
+  `worktrees` lists paths, branches, commits and the current checkout.
+  `changes` contains sorted Git porcelain XY entries for the current checkout,
+  including untracked files. Ignored files are excluded.
+- `remote.source` is cached by default. Counts compare HEAD with the configured
+  upstream, falling back to origin and the same branch name. A cached match
+  can be out of date. With `--online`, Git reads the advertised branch tip
+  with ls-remote. A tip absent locally gives `different_unknown_history`.
+- Offline PR status is `not_checked`. Online lookup uses authenticated GitHub
+  CLI for this repository and branch. It prefers an open same-repository PR,
+  then the highest number. `none` means no match, `unavailable` means lookup
+  failed. Check draft, review and head match independently.
+- `issues` flags discrepancies and evidence gaps. Repeated inspection of
+  unchanged inputs on the same machine produces identical JSON. Reports
+  contain local paths and filenames. Review before sharing.
+
+## Recording verification
+
+Keep local evidence in `output/evidence/tests.json` and
+`output/evidence/acceptance.json`. Each is a separate assertion from the
+person or CI job that performed that check. Capture the full SHA with
+`git rev-parse HEAD` **before** checking a clean checkout. Confirm the
+same SHA and clean state afterwards. Save each result only after observing
+the corresponding outcome. For example, a test record has this shape.
+
+```json
+{"commit":"ea62ef803c9ef5c277c865f9742be788b3edef6e","result":"passed"}
+```
+
+Allowed outcomes are `passed`, `failed` and `pending`. The inspector trusts
+these local assertions. It never infers success from file times or PR text.
+`current` means an exact HEAD match, covering only committed content. A dirty
+checkout can contain untested edits. Other commits are `stale`, even if their
+trees match. Absent records are `missing`, absent IDs are `unverified`, and
+malformed records are `invalid`. Historical Experiment 14B reports under
+`output/orchestration/*/report.json` appear separately as unverified context.
+Their workflow verdict alone cannot certify acceptance for a commit.
+
+Run `uv run pytest -q tests/test_project_state.py` for isolated Git fixtures
+and `uv run pytest -q` for the full regression suite.

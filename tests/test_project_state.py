@@ -1,0 +1,135 @@
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+import pytest
+
+SCRIPT = Path(__file__).resolve().parents[1] / "tools" / "project_state.py"
+
+
+def git(root, *args):
+    return subprocess.check_output(
+        ["git", "-c", "user.name=Inspector", "-c", "user.email=test@example.org",
+         "-c", "commit.gpgsign=false", *args], cwd=root, text=True,
+    ).strip()
+
+
+@pytest.fixture
+def repo(tmp_path):
+    root = tmp_path / "repo with spaces"
+    root.mkdir()
+    git(root, "init", "-b", "main")
+    (root / ".gitignore").write_text("output/\n")
+    git(root, "add", ".gitignore")
+    git(root, "commit", "-m", "base")
+    return root
+
+
+def run(root, *args):
+    return subprocess.check_output([sys.executable, SCRIPT, *args], cwd=root)
+
+
+def test_deterministic_and_read_only(repo):
+    (repo / "untracked file").write_text("keep")
+    (repo / ".gitignore").write_text("output/\n.cache/\n")
+    git(repo, "add", ".gitignore")
+    with (repo / ".gitignore").open("a") as handle:
+        handle.write("build/\n")
+    first = run(repo)
+    assert not (repo / "output").exists()
+    assert first == run(repo, "--write") == run(repo)
+    assert first == (repo / "output/project_state.json").read_bytes()
+    assert (repo / "untracked file").read_text() == "keep"
+    report = json.loads(first)
+    assert report["dirty"] and report["changes"] == ["?? untracked file", "MM .gitignore"]
+    assert report["branch"] == "main"
+    assert report["commit"] == git(repo, "rev-parse", "HEAD")
+    assert report["pr"]["status"] == "not_checked"
+    assert "no_upstream" in report["issues"]
+    assert report["remote"]["status"] == "no_cached_ref"
+    assert report["evidence"]["tests"]["status"] == "missing"
+
+
+def test_detached_linked_worktree(repo, tmp_path):
+    linked = tmp_path / "other tree"
+    git(repo, "worktree", "add", "--detach", str(linked))
+    report = json.loads(run(linked))
+    assert report["branch"] is None and not report["dirty"]
+    assert "detached_head" in report["issues"]
+    assert len(report["worktrees"]) == 2
+    assert [w["path"] for w in report["worktrees"] if w["current"]] == [str(linked.resolve())]
+
+
+def test_remote_divergence_without_fetching(repo, tmp_path):
+    remote = tmp_path / "remote.git"
+    git(repo, "init", "--bare", str(remote))
+    git(repo, "remote", "add", "origin", str(remote))
+    git(repo, "push", "-u", "origin", "main")
+    assert json.loads(run(repo))["remote"]["status"] == "synced"
+    git(repo, "commit", "--allow-empty", "-m", "local")
+    assert json.loads(run(repo))["remote"]["status"] == "ahead"
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    git(repo, "switch", "-c", "other", "HEAD~1")
+    git(repo, "branch", "--set-upstream-to=origin/main")
+    assert json.loads(run(repo))["remote"]["status"] == "behind"
+    git(repo, "commit", "--allow-empty", "-m", "other")
+    state = json.loads(run(repo))["remote"]
+    assert state["status"] == "diverged"
+    assert state["ahead"] == state["behind"] == 1
+
+
+def test_evidence_is_commit_specific(repo):
+    directory = repo / "output/evidence"
+    directory.mkdir(parents=True)
+    head = git(repo, "rev-parse", "HEAD")
+    tests = directory / "tests.json"
+    tests.write_text(json.dumps({"commit": head, "result": "passed"}))
+    acceptance = directory / "acceptance.json"
+    acceptance.write_text(json.dumps({"commit": head, "result": "failed"}))
+    report = json.loads(run(repo))
+    assert report["evidence"]["tests"]["status"] == "current"
+    assert "acceptance_failed" in report["issues"]
+    git(repo, "commit", "--allow-empty", "-m", "new")
+    report = json.loads(run(repo))
+    assert report["evidence"]["tests"] == {"commit": head, "result": "passed", "status": "stale"}
+    assert "tests_stale" in report["issues"]
+    tests.write_text("{")
+    acceptance.write_text('{"result":"passed"}')
+    legacy = repo / "output/orchestration/old"
+    legacy.mkdir(parents=True)
+    (legacy / "report.json").write_text('{"status":"needs_visual_review"}')
+    report = json.loads(run(repo))
+    assert "tests_invalid" in report["issues"]
+    assert "acceptance_unverified" in report["issues"]
+    assert report["unverified_orchestration"][0]["status"] == "unverified"
+
+
+def test_online_pr_mismatch_and_unavailable(repo, tmp_path, monkeypatch):
+    remote = tmp_path / "remote.git"
+    git(repo, "init", "--bare", str(remote))
+    git(repo, "remote", "add", "origin", str(remote))
+    git(repo, "push", "-u", "origin", "main")
+    gh = tmp_path / "gh"
+    row = {"number": 8, "state": "OPEN", "headRefOid": "a" * 40, "baseRefName": "main",
+           "reviewDecision": "", "isDraft": True, "url": "example", "isCrossRepository": False}
+    gh.write_text("#!/bin/sh\necho '" + json.dumps([row]) + "'\n")
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+    report = json.loads(run(repo, "--online"))
+    assert report["remote"]["status"] == "synced"
+    assert report["pr"]["draft"] and "pr_head_mismatch" in report["issues"]
+    gh.write_text("#!/bin/sh\nexit 1\n")
+    assert json.loads(run(repo, "--online"))["pr"]["status"] == "unavailable"
+
+
+def test_report_does_not_follow_symlink(repo):
+    (repo / "output").mkdir()
+    path = repo / "output/project_state.json"
+    path.symlink_to(repo / ".gitignore")
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        run(repo, "--write")
+    assert error.value.returncode == 2
+    assert path.is_symlink()
+    assert (repo / ".gitignore").read_text() == "output/\n"
