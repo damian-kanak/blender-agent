@@ -1,10 +1,14 @@
-"""Experiment 15. Only trusted operations can create or scale the run's tyre."""
+"""Trusted profile construction and ownership checks for supervised components."""
 from dataclasses import dataclass
 import json
+import math
 from uuid import uuid4
 
 from blender_agent.blender.geometry import TyreSpec, evaluate, inspect_geometry
 from blender_agent.blender.observation import checked_text, snapshot
+
+
+SECTIONS = 48
 
 
 def unique_fields(pairs):
@@ -19,10 +23,14 @@ class Dimensions:
     diameter_m: float
     width_m: float
 
+    diameter_range = (0.45, 0.75)
+    width_range = (0.08, 0.16)
+
     def __post_init__(self):
-        for value, low, high in ((self.diameter_m, 0.45, 0.75), (self.width_m, 0.08, 0.16)):
+        for value, (low, high) in ((self.diameter_m, self.diameter_range),
+                                   (self.width_m, self.width_range)):
             if type(value) not in (int, float) or not low <= value <= high:
-                raise ValueError("Invalid or out-of-range tyre dimensions")
+                raise ValueError("Invalid or out-of-range component dimensions")
 
     @classmethod
     def parse(cls, text):
@@ -43,15 +51,14 @@ if not math.isfinite(unit) or unit <= 0:
     raise ValueError("Invalid unit scale")
 verts = []
 faces = []
-for i in range(48):
-    a = math.tau * i / 48
-    for j in range(12):
-        b = math.tau * j / 12
-        r = (0.24 + 0.06 * math.cos(b)) / unit
-        verts.append((r * math.cos(a), 0.06 * math.sin(b) / unit, r * math.sin(a)))
-        k = (i + 1) % 48
-        n = (j + 1) % 12
-        faces.append((i*12+j, i*12+n, k*12+n, k*12+j))
+steps = len(profile)
+for i in range(sections):
+    a = math.tau * i / sections
+    for j, (radius, y) in enumerate(profile):
+        verts.append((radius * math.cos(a) / unit, y / unit, radius * math.sin(a) / unit))
+        k = (i + 1) % sections
+        n = (j + 1) % steps
+        faces.append((i*steps+j, i*steps+n, k*steps+n, k*steps+j))
 mesh = bpy.data.meshes.new(name)
 mesh.from_pydata(verts, [], faces)
 mesh.update()
@@ -67,11 +74,18 @@ if (obj is None or obj.type != "MESH" or obj.get("experiment_15_owner") != owner
         or (scene.session_uid, obj.session_uid, obj.data.session_uid) != expected
         or obj.data.users != 1 or obj.parent or obj.children or len(obj.users_scene) != 1
         or obj.library or obj.constraints or obj.modifiers or obj.animation_data):
-    raise ValueError("Experimental tyre ownership or structure changed")
+    raise ValueError("Experimental component ownership or structure changed")
 """
 
 
 class TyreScene:
+    spec = TyreSpec()
+    initial_proposal = None
+    dimension_type = Dimensions
+    profile = tuple((0.24 + 0.06 * math.cos(math.tau * j / 12),
+                     0.06 * math.sin(math.tau * j / 12)) for j in range(12))
+    scene_id = None
+
     def __init__(self, session=None):
         self.session = session
         self.owner = uuid4().hex
@@ -86,13 +100,18 @@ class TyreScene:
 
     async def apply(self, dimensions: Dimensions):
         if self.session is not None:
-            diameter, width, _ = TyreSpec().extents_m
+            diameter, width, _ = self.spec.extents_m
             radial = dimensions.diameter_m / diameter
             axial = dimensions.width_m / width
             code = f"""import bpy, math, json
 if bpy.context.mode != "OBJECT":
     raise ValueError("Object Mode required")
 scene = bpy.context.scene
+required_scene = {self.scene_id!r}
+if required_scene is not None and scene.session_uid != required_scene:
+    raise ValueError("Active Blender scene changed")
+sections = {SECTIONS}
+profile = {self.profile!r}
 name = {self.target!r}
 owner = {self.owner!r}
 expected = {self.identity!r}
@@ -115,14 +134,14 @@ print("TYRE_APPLIED:" + json.dumps([scene.session_uid, obj.session_uid, obj.data
 
     async def measure(self):
         if self.session is not None:
-            return await inspect_geometry(self.session, self.target)
+            return await inspect_geometry(self.session, self.target, self.spec)
         # Analytical bounds for simulation only. Use the real inspector's checks.
         radius = self.dimensions.diameter_m / 2
         half = self.dimensions.width_m / 2
         return evaluate({
             "scene": "Simulation", "view_layer": "Simulation", "frame": 1,
             "unit_system": "METRIC", "unit_scale": 1, "empty_meshes": [],
-            "meshes": [{"name": self.target, "vertices": 576, "faces": 576,
+            "meshes": [{"name": self.target, "vertices": SECTIONS * len(self.profile), "faces": SECTIONS * len(self.profile),
                         "min": [2-radius, -half, 0.30-radius],
                         "max": [2+radius, half, 0.30+radius]}],
-        }, self.target)
+        }, self.target, self.spec)
