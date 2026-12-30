@@ -101,7 +101,8 @@ def start(root, state, target):
     require_checkout(updated)
     require(updated["branch"] == "main" and updated["commit"] == tip, "main_update_failed")
     git(root, "switch", "--no-overwrite-ignore", "--no-track", "-c", target, tip)
-    return {"base": tip, "target": target}
+    return {"base": tip, "target": target, "checklist": checklist_path(target),
+            "next": "Commit only the acceptance checklist before implementation"}
 
 
 def save_tests(root, commit, result):
@@ -135,6 +136,54 @@ def regression(root, state):
             "summary": run.stdout.strip().split("\n")[-1][:300]}
 
 
+def checklist_path(branch):
+    return f"docs/acceptance/{branch}.json"
+
+
+def unique_fields(pairs):
+    fields = dict(pairs)
+    require(len(fields) == len(pairs), "duplicate_json_field")
+    return fields
+
+
+def committed_checklist(root, branch, main, head):
+    # Use ancestry, not timestamps. A side branch with an independent root
+    # could contain implementation that predates the checklist.
+    history = git(root, "rev-list", "--parents", f"{main}..{head}").splitlines()
+    parents = {row[0]: row[1:] for row in map(str.split, history)}
+    roots = [sha for sha, refs in parents.items() if parents.keys().isdisjoint(refs)]
+    require(len(roots) == 1 and len(parents[roots[0]]) == 1, "ambiguous_checklist_history")
+    first = roots[0]
+    path = checklist_path(branch)
+    files = git(root, "diff-tree", "--no-commit-id", "--no-renames", "--name-only",
+                "-r", "-z", first)
+    require(files == path + "\0", "checklist_must_be_first_commit")
+    require(first != head, "implementation_missing")
+    edits = git(root, "rev-list", "--full-history", "--simplify-merges",
+                f"{first}..{head}", "--", ":(literal)" + path)
+    require(not edits, "checklist_modified")
+    try:
+        spec = json.loads(git(root, "show", f"{first}:{path}"), object_pairs_hook=unique_fields)
+    except (ValueError, subprocess.CalledProcessError):
+        raise Blocked("invalid_checklist") from None
+    items = spec.get("criteria") if isinstance(spec, dict) else None
+    require(isinstance(items, list) and items and all(
+        isinstance(item, str) and item.strip() and item == item.strip() for item in items
+    ) and len(set(items)) == len(items), "invalid_checklist")
+    return first, items
+
+
+def verify_acceptance(root, head, criteria):
+    path = root / "output/evidence/acceptance.json"
+    data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
+    require(isinstance(data, dict) and data.get("commit") == head
+            and data.get("result") == "passed", "acceptance_changed")
+    checks = data.get("criteria")
+    require(isinstance(checks, dict) and set(checks) == set(criteria)
+            and all(value is True for value in checks.values()),
+            "acceptance_criteria_incomplete")
+
+
 def finish(root, state):
     branch = state["branch"]
     require(branch != "main", "protected_branch")
@@ -148,14 +197,6 @@ def finish(root, state):
     for kind, record in state["evidence"].items():
         require(record["status"] == "current", kind + "_" + record["status"])
         require(record["result"] == "passed", kind + "_" + record["result"])
-    acceptance = root / "output/evidence/acceptance.json"
-    data = json.loads(acceptance.read_text(encoding="utf-8"))
-    require(isinstance(data, dict) and data.get("commit") == state["commit"]
-            and data.get("result") == "passed", "acceptance_changed")
-    checks = data.get("criteria")
-    require(isinstance(checks, dict) and checks and all(
-        key.strip() and value is True for key, value in checks.items()
-    ), "acceptance_criteria_incomplete")
     remote_heads = heads(root)
     check_competitors(root, branch, remote_heads, starting=False)
     require(remote_heads.get(branch) == state["commit"], "remote_head_changed")
@@ -165,7 +206,10 @@ def finish(root, state):
         git(root, "merge-base", "--is-ancestor", main, state["commit"])
     except subprocess.CalledProcessError:
         raise Blocked("update_from_origin_main") from None
-    return {"criteria": sorted(checks), "base": main, "pr": pr["number"],
+    first, criteria = committed_checklist(root, branch, main, state["commit"])
+    verify_acceptance(root, state["commit"], criteria)
+    return {"criteria": criteria, "checklist_commit": first, "merge_by": "human_owner",
+            "base": main, "pr": pr["number"],
             "approval_required": "merge", "commit": state["commit"]}
 
 
@@ -178,8 +222,10 @@ def abandon(state):
                                  and state["remote"]["remote"] == "origin"
                                  and state["remote"]["branch"] == state["branch"]),
             "pr": state["pr"].get("number"), "approval_required": "close_or_discard",
+            "experiment_id": experiment_id(state["branch"]),
             "steps": ["Verify a recoverable backup", "Review PR and unique commits",
-                      "Obtain approval before closing the PR or discarding any work"]}
+                      "Obtain explicit human approval for closure and branch deletion",
+                      "Reuse the ID only after all conflicting local and origin branches are gone"]}
 
 
 def perform(root, operation, before, target):

@@ -23,6 +23,38 @@ or a failed test suite, and 2 means an operational or argument error.
 Inspect the final state after errors. A successful fast-forward can remain
 if a later branch switch fails. The tool never rolls back user work.
 
+## Ownership and first commit
+
+The lead coding agent owns implementation, testing, verification and PR
+handoff. The human owner performs the final merge. Neither a successful
+`finish` nor PR approval delegates the merge to an agent.
+
+After `start`, **before writing implementation or tests**, define all acceptance
+criteria in the path returned as `details.checklist`. The same rule applies to
+feature branches. Use the complete branch name under `docs/acceptance/`, so
+`feature/example` uses `docs/acceptance/feature/example.json`. For the example
+branch above, create `docs/acceptance/experiment-15-example.json` with this shape.
+
+```json
+{"criteria":["target identified","capture verified"]}
+```
+
+Use unique nonempty strings without surrounding whitespace. Commit only that
+file in the first commit after branching from main. Then implement the work.
+
+```sh
+git add -- docs/acceptance/experiment-15-example.json
+git commit -m "Define experiment acceptance criteria" -- docs/acceptance/experiment-15-example.json
+```
+
+`finish` uses Git ancestry relative to live origin/main. It requires one
+unambiguous first branch commit containing only the checklist, followed by
+implementation. Late, mixed, missing or subsequently changed checklists block
+readiness, even if a later commit restores the original file. This verifies
+commit order. Git cannot prove when someone began editing locally. If an
+existing branch predates the rule, report that limitation to the owner.
+Do not rewrite history to manufacture an earlier checklist.
+
 ## Safety checks
 
 Use `status` anytime. It reads local refs by default. Add `--online` to query
@@ -41,7 +73,7 @@ or other clones from acting. Avoid concurrent edits.
   share an ID across descriptions, so `experiment-15-a` conflicts with
   `experiment-15-b`. IDs 15A and 15B are distinct. Other names match by full
   slug after stripping feature/ and experiment- prefixes. Existing branches
-  are preserved, including historical ones. No automatic push or worktree creation.
+  are preserved. No automatic push or worktree creation.
 - **test** runs the current interpreter's `-m pytest -q` locally. It can run before
   publication. It atomically replaces ignored `output/evidence/tests.json` with
   a pending record first, then records passed or failed for the original SHA
@@ -52,32 +84,36 @@ or other clones from acting. Avoid concurrent edits.
   same SHA, no requested changes, no competing branch, and a branch containing
   the current origin/main plus at least one commit. Both evidence records must
   pass for HEAD. Missing live PR information blocks readiness. The report records
-  the PR number, base, commit and verified criteria for human merge approval.
+  the PR number, base, commit, checklist commit and verified criteria for
+  handoff to the human owner.
 - **abandon** prepares a preservation checklist with branch, commit, remote
   backup status and available PR number. It rejects main, merged PRs and
   mismatched PR heads. An unsynced or unavailable backup needs independent
   verification. A plan alone does not authorize closure.
 
-Neither finish nor abandon executes a merge, closes a PR, resets files or
-deletes a branch. Obtain explicit approval for the exact branch and commit
-before performing any such action separately. Recheck if HEAD changes.
+Neither command merges a PR, closes it, resets files or deletes branches.
+An abandoned experiment may be deleted separately only after explicit human
+approval identifying the branch, commit and scope. Recheck if HEAD changes.
+A closed PR or abandonment plan does not release the ID. Once all matching
+local branches and live origin branches have been removed, `start` permits
+the ID again. There is no permanent reservation. Use a new checklist commit
+and new evidence for the replacement.
 
 ## Acceptance evidence
 
-After committing and checking the experiment, have the reviewer or CI record
-the actual checks in ignored `output/evidence/acceptance.json`. Replace the
-placeholder with the full SHA tested. Define the criteria for the experiment
-before review. Every named value must be JSON true to pass.
+The lead agent verifies the complete committed checklist using observed test,
+reviewer or CI results. Record them in ignored `output/evidence/acceptance.json`.
+Replace the placeholder with the full SHA tested. Record failures honestly.
 
 ```json
 {"commit":"<full tested SHA>","result":"passed","criteria":{"target identified":true,"capture verified":true}}
 ```
 
-The orchestrator validates this assertion against HEAD and requires a nonempty
-checklist. It cannot determine whether the reviewer omitted a requirement or
-performed a manual check. Existing summary-only records still work with the
-inspector but need named checks for finish. Never relabel evidence for a newer
-commit.
+The evidence keys must match the predefined names exactly, regardless of
+order. Missing, extra or duplicate keys, a failed overall result, or any value
+other than JSON `true` block finish. The inspector can still display a summary
+without named checks. That alone cannot satisfy finish. The agent remains
+responsible for actually performing or verifying each check.
 
 ## Regression tests
 

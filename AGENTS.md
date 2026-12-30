@@ -1,9 +1,9 @@
 # Coding agent instructions
 
-The coding agent leading the current task owns delivery through review. On
+The lead coding agent owns implementation, testing, verification and PR handoff. On
 handoff, the next lead takes over the same branch and PR. Use the
 [Development Orchestrator](docs/development-orchestrator.md) for workflow
-checks. The human owner decides whether to merge or discard work.
+checks. Only the human owner performs the final merge. Coding agents never merge PRs.
 
 ## Start or resume
 
@@ -20,8 +20,12 @@ checks. The human owner decides whether to merge or discard work.
 3. For a new experiment, start on clean main and run
    `python tools/development.py start experiment-15-example` with the correct
    experiment name. For other major changes use a dedicated feature branch
-   from updated main. Never implement directly on main. Define acceptance
-   criteria before coding.
+   from updated main. Never implement directly on main.
+4. Before implementation begins, define the complete acceptance checklist in
+   `docs/acceptance/<branch>.json` using the full branch name. Commit that file
+   alone as the first branch commit. Keep it unchanged. On resumption verify
+   the original checklist. Report a missing or late checklist instead of
+   rewriting history or retroactively claiming compliance.
 
 ## Implement and verify
 
@@ -32,7 +36,8 @@ checks. The human owner decides whether to merge or discard work.
   `python tools/development.py test` for full regression evidence. Diagnose
   failures, fix them and retest the final commit. Use `python -m pytest -q`
   for diagnostics. Report any blocked operation and preserve the blocker.
-- Verify acceptance separately against the exact full SHA. Follow the
+- Verify every predefined criterion separately against the exact full SHA.
+  Use exactly the committed names and record actual pass/fail results. Follow the
   [evidence format](docs/development-orchestrator.md#acceptance-evidence).
   Keep generated evidence in ignored `output/`. Never reuse a pass from
   another commit or certify an unperformed manual check.
@@ -51,9 +56,12 @@ checks. The human owner decides whether to merge or discard work.
    available. A PR can be open while acceptance is pending. Report missing,
    stale or failed checks explicitly. Never present a blocked finish as ready
    to merge. For proposed closure use `python tools/development.py abandon`.
-3. Both operations prepare plans only. Obtain explicit human approval for
-   the specific branch and commit before merging, closing a PR, discarding
-   changes, force-pushing, or removing branches or worktrees.
+3. Both operations prepare plans only. Hand the final merge to the human
+   owner. An abandoned experiment may be deleted only after explicit human
+   approval for that branch, commit and scope. Obtain approval before closing
+   a PR, discarding changes, force-pushing or removing branches or worktrees.
+   Reuse its ID only after all conflicting local and origin branches are gone.
+   Start the replacement with a fresh checklist and fresh evidence.
 4. Recheck online status. Hand off the branch, commit, PR link, changed files,
    verification results, unresolved issues and next action. Keep this context
    in the PR so another agent can resume without the previous chat.

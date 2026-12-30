@@ -66,6 +66,7 @@ def test_start_updates_main_in_place(repo):
     git(repo, "push", "origin", "HEAD:main")
     git(repo, "switch", "main")
     report = invoke(repo, "start", "experiment-15-test")
+    assert report["details"]["checklist"] == "docs/acceptance/experiment-15-test.json"
     assert report["before"]["branch"] == "main"
     assert report["after"]["branch"] == "experiment-15-test"
     assert report["after"]["commit"] == git(repo, "rev-parse", "main") == tip
@@ -117,9 +118,32 @@ def test_regression_evidence(repo, body, code, result):
         assert report["reason"] == "dirty_worktree"
 
 
-def feature(repo, monkeypatch):
+def feature(repo, monkeypatch, scenario="normal"):
     git(repo, "switch", "-c", "experiment-15")
-    git(repo, "commit", "--allow-empty", "-m", "new work")
+    path = repo / "docs/acceptance/experiment-15.json"
+    path.parent.mkdir(parents=True)
+    if scenario == "late":
+        git(repo, "commit", "--allow-empty", "-m", "work before checklist")
+    if scenario != "absent":
+        items = ["manual check", "capture"]
+        if scenario == "duplicate":
+            items.append("capture")
+        path.write_text(json.dumps({"criteria": items}))
+        git(repo, "add", "docs")
+        if scenario == "mixed":
+            (repo / "code.py").write_text("x = 1")
+            git(repo, "add", "code.py")
+        git(repo, "commit", "-m", "checklist")
+        if scenario in ("edit", "revert"):
+            original = path.read_text()
+            path.write_text('{"criteria":["manual check"]}')
+            git(repo, "commit", "-am", "weaken checklist")
+            if scenario == "revert":
+                path.write_text(original)
+                git(repo, "commit", "-am", "restore checklist")
+    (repo / "work.py").write_text("x = 2")
+    git(repo, "add", "work.py")
+    git(repo, "commit", "-m", "new work")
     git(repo, "push", "-u", "origin", "HEAD")
     head = git(repo, "rev-parse", "HEAD")
     row = {"number": 3, "state": "OPEN", "headRefOid": head, "baseRefName": "main",
@@ -141,11 +165,22 @@ def test_finish_requires_matching_evidence_and_never_merges(repo, monkeypatch):
     record = {"commit": head, "result": "passed", "criteria": {"manual check": False}}
     path.write_text(json.dumps(record))
     assert invoke(repo, "finish", code=1)["reason"] == "acceptance_criteria_incomplete"
-    record["criteria"]["manual check"] = True
+    for invalid in ({"manual check": True}, {"manual check": True, "capture": False},
+                    {"manual check": True, "capture": 1},
+                    {"manual check": True, "capture": True, "extra": True}):
+        record["criteria"] = invalid
+        path.write_text(json.dumps(record))
+        assert invoke(repo, "finish", code=1)["reason"] == "acceptance_criteria_incomplete"
+    record["criteria"] = {"capture": True, "manual check": True}
+    path.write_text(json.dumps(record).replace('"capture": true', '"capture": false, "capture": true'))
+    assert invoke(repo, "finish", code=1)["reason"] == "duplicate_json_field"
     path.write_text(json.dumps(record))
     report = invoke(repo, "finish")
     assert report["status"] == "awaiting_approval"
     assert report["details"]["approval_required"] == "merge"
+    assert report["details"]["merge_by"] == "human_owner"
+    assert report["details"]["checklist_commit"] == git(repo, "rev-parse", "HEAD^")
+    assert report["details"]["criteria"] == ["manual check", "capture"]
     assert git(repo, "rev-parse", "main") == base
     monkeypatch.setenv("MOCK_PRS", os.environ["MOCK_PRS"].replace(head, base))
     assert invoke(repo, "finish", code=1)["reason"] == "matching_open_pr_required"
@@ -186,3 +221,38 @@ def test_operational_error_still_refreshes(repo):
     report = invoke(repo, "start", "experiment-15", code=2)
     assert report["status"] == "error"
     assert report["before"] == report["after"]
+
+
+@pytest.mark.parametrize("scenario,reason", [
+    ("absent", "checklist_must_be_first_commit"),
+    ("late", "checklist_must_be_first_commit"),
+    ("mixed", "checklist_must_be_first_commit"),
+    ("duplicate", "invalid_checklist"),
+    ("edit", "checklist_modified"),
+    ("revert", "checklist_modified"),
+])
+def test_finish_enforces_committed_history(repo, monkeypatch, scenario, reason):
+    head = feature(repo, monkeypatch, scenario)
+    directory = repo / "output/evidence"
+    directory.mkdir(parents=True)
+    record = {"commit": head, "result": "passed"}
+    (directory / "tests.json").write_text(json.dumps(record))
+    record["criteria"] = {"manual check": True, "capture": True}
+    (directory / "acceptance.json").write_text(json.dumps(record))
+    assert invoke(repo, "finish", code=1)["reason"] == reason
+
+
+def test_abandoned_id_reusable_only_after_both_refs_removed(repo, monkeypatch):
+    feature(repo, monkeypatch)
+    plan = invoke(repo, "abandon")["details"]
+    assert plan["experiment_id"] == "15"
+    assert "explicit human approval" in " ".join(plan["steps"])
+    git(repo, "switch", "main")
+    args = ("start", "experiment-15-retry")
+    assert invoke(repo, *args, code=1)["reason"] == "competing_branch:experiment-15"
+    # Simulate separately approved cleanup in this disposable fixture only.
+    git(repo, "branch", "-D", "experiment-15")
+    assert invoke(repo, *args, code=1)["reason"] == "competing_branch:experiment-15"
+    git(repo, "push", "origin", "--delete", "experiment-15")
+    monkeypatch.setenv("MOCK_PRS", "[]")
+    assert invoke(repo, *args)["after"]["branch"] == "experiment-15-retry"
