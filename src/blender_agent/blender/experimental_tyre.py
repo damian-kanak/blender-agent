@@ -138,9 +138,9 @@ profile = {self.profile!r}
 name = {self.target!r}
 owner = {self.owner!r}
 expected = {self.identity!r}
-units = scene.unit_settings
-unit = 1.0 if units.system == "NONE" else units.scale_length
 {CREATE if self.identity is None else CHECK}
+_units = getattr(scene, "unit_settings", None)
+unit = 1.0 if _units is None or _units.system == "NONE" else _units.scale_length
 obj.scale = ({radial!r}, {axial!r}, {radial!r})
 obj.location = ({cx!r} / unit, {cy!r} / unit, {cz!r} / unit)
 bpy.context.view_layer.update()
