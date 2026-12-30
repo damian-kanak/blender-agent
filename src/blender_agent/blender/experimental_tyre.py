@@ -98,11 +98,34 @@ class TyreScene:
             return {self.target: "MESH"} if self.dimensions else {}
         return await snapshot(self.session)
 
+    def profile_template_spec(self) -> TyreSpec:
+        """Mesh cross-section is authored against the class default, not acceptance overrides."""
+        return type(self).spec
+
+    def simulated_profile_points(self):
+        if self.dimensions is None:
+            raise RuntimeError("Component dimensions are not applied")
+        template = self.profile_template_spec()
+        diameter, width, _ = template.extents_m
+        radial = self.dimensions.diameter_m / diameter
+        axial = self.dimensions.width_m / width
+        x, y, z = self.spec.center_m
+        return [
+            (
+                x + r * radial * math.cos(math.tau * i / SECTIONS),
+                y + offset * axial,
+                z + r * radial * math.sin(math.tau * i / SECTIONS),
+            )
+            for i in range(SECTIONS)
+            for r, offset in self.profile
+        ]
+
     async def apply(self, dimensions: Dimensions):
         if self.session is not None:
-            diameter, width, _ = self.spec.extents_m
+            diameter, width, _ = self.profile_template_spec().extents_m
             radial = dimensions.diameter_m / diameter
             axial = dimensions.width_m / width
+            cx, cy, cz = self.spec.center_m
             code = f"""import bpy, math, json
 if bpy.context.mode != "OBJECT":
     raise ValueError("Object Mode required")
@@ -116,7 +139,10 @@ name = {self.target!r}
 owner = {self.owner!r}
 expected = {self.identity!r}
 {CREATE if self.identity is None else CHECK}
+_units = getattr(scene, "unit_settings", None)
+unit = 1.0 if _units is None or _units.system == "NONE" else _units.scale_length
 obj.scale = ({radial!r}, {axial!r}, {radial!r})
+obj.location = ({cx!r} / unit, {cy!r} / unit, {cz!r} / unit)
 bpy.context.view_layer.update()
 print("TYRE_APPLIED:" + json.dumps([scene.session_uid, obj.session_uid, obj.data.session_uid]))
 """
@@ -135,13 +161,16 @@ print("TYRE_APPLIED:" + json.dumps([scene.session_uid, obj.session_uid, obj.data
     async def measure(self):
         if self.session is not None:
             return await inspect_geometry(self.session, self.target, self.spec)
-        # Analytical bounds for simulation only. Use the real inspector's checks.
-        radius = self.dimensions.diameter_m / 2
-        half = self.dimensions.width_m / 2
+        points = self.simulated_profile_points()
+        xs, ys, zs = zip(*points)
         return evaluate({
             "scene": "Simulation", "view_layer": "Simulation", "frame": 1,
             "unit_system": "METRIC", "unit_scale": 1, "empty_meshes": [],
-            "meshes": [{"name": self.target, "vertices": SECTIONS * len(self.profile), "faces": SECTIONS * len(self.profile),
-                        "min": [2-radius, -half, 0.30-radius],
-                        "max": [2+radius, half, 0.30+radius]}],
+            "meshes": [{
+                "name": self.target,
+                "vertices": len(points),
+                "faces": len(points),
+                "min": [min(xs), min(ys), min(zs)],
+                "max": [max(xs), max(ys), max(zs)],
+            }],
         }, self.target, self.spec)

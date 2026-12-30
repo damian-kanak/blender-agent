@@ -1,0 +1,16 @@
+{
+  "modelling_experiment": true,
+  "criteria": [
+    "Decompose the motorcycle front wheel instruction into structured tasks with specifications, dependencies and verification criteria",
+    "Detect missing dependency references and circular dependencies before execution begins",
+    "Execute component tasks in dependency order using existing supervised modelling and verification loops",
+    "Skip dependent tasks when a prerequisite task fails and record the stop reason",
+    "Run tyre and rim assembly verification after both wheel components succeed",
+    "Default to deterministic simulation with zero paid text requests unless explicitly approved",
+    "Require human approval before any paid planner or modeller API request",
+    "Produce a consolidated hierarchical execution report with plan, task outcomes and spending totals",
+    "Support provider-agnostic planning with an offline decomposition for the initial scenario",
+    "Pass regression tests for planning graph validation and offline hierarchical wheel assembly",
+    "Document experiment workflow, limitations and PR evidence preparation in repository docs"
+  ]
+}

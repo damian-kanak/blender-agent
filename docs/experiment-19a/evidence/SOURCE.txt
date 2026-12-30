@@ -1,0 +1,1 @@
+Blender targeted captures from output/multimodal/90d4847fd4704f99b38d3fd76bf3b5b0 (examples/hierarchical_planning_demo.py --blender --yes).
