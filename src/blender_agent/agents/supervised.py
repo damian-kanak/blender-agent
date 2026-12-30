@@ -6,17 +6,12 @@ from pathlib import Path
 
 from blender_agent.agents.modeller import configured_gateway
 from blender_agent.agents.reviewer import MockReviewProvider, ReviewerAgent, ReviewRequest
-from blender_agent.blender.experimental_tyre import Dimensions, TyreScene
-from blender_agent.blender.geometry import TyreSpec
+from blender_agent.blender.experimental_tyre import TyreScene
 from blender_agent.blender.observation import capture_target, scene_delta
 from blender_agent.blender.orchestration import INSTRUCTION, write_json
 from blender_agent.budget.pricing import BudgetExceeded
 
 MAX_CORRECTIONS = 2
-PROMPT = INSTRUCTION + (
-    ' Return only one JSON object with numeric fields "diameter_m" (0.45 to 0.75) '
-    'and "width_m" (0.08 to 0.16). Use absolute dimensions. No code or markdown.'
-)
 
 
 class Declined(Exception):
@@ -41,14 +36,19 @@ class Planner:
         self.cost = Decimal("0.00")
         self.responses = 0
 
-    async def propose(self, feedback):
+    async def propose(self, feedback, scene, instruction):
         if not self.paid:
+            if feedback is None and scene.initial_proposal is not None:
+                return json.dumps(asdict(scene.initial_proposal))
             return simulated_proposal(feedback)
-        prompt = PROMPT
+        dimensions = scene.dimension_type
+        prompt = (instruction + " Return only JSON with absolute numeric fields "
+                  f"diameter_m in {dimensions.diameter_range} and width_m in "
+                  f"{dimensions.width_range}. No code or markdown.")
         if feedback:
             prompt += "\nCorrect the measured error (actual minus expected): " + json.dumps(feedback)
         if not self.approve("Read API configuration and authorize one billed text request "
-                            "for tyre parameters (maximum 512 output tokens)?"):
+                            "for component parameters (maximum 512 output tokens)?"):
             raise Declined
         if self.gateway is None:
             self.gateway = configured_gateway()
@@ -60,20 +60,22 @@ class Planner:
         return response.text
 
 
-async def review(scene, folder, after, delta):
+async def review(scene, folder, after, delta, instruction):
     if scene.session is None:
-        request = ReviewRequest(INSTRUCTION, scene.target, delta, after.get(scene.target), ())
+        request = ReviewRequest(instruction, scene.target, delta, after.get(scene.target), ())
         return await MockReviewProvider().review(request)
-    return await ReviewerAgent(MockReviewProvider()).review_run(folder, scene.target, INSTRUCTION)
+    return await ReviewerAgent(MockReviewProvider()).review_run(folder, scene.target, instruction)
 
 
-async def run_loop(run_dir: Path, *, session=None, paid=False, approve=lambda question: False):
+async def run_loop(run_dir: Path, *, session=None, paid=False, approve=lambda question: False,
+                   component=None, instruction=INSTRUCTION, expected_baseline=None):
     """A new run owns one target. No rollback or retry after an uncertain mutation."""
     run_dir.mkdir(parents=True, exist_ok=False)
-    scene = TyreScene(session)
+    scene = component if component is not None else TyreScene(session)
+    session = scene.session
     planner = Planner(paid, approve)
     report = {
-        "run_id": run_dir.name, "target": scene.target, "instruction": INSTRUCTION,
+        "run_id": run_dir.name, "target": scene.target, "instruction": instruction,
         "scene_mode": "blender" if session is not None else "simulation",
         "model_mode": "paid" if paid else "simulation",
         "status": "failed", "stage": "preflight", "attempts": [],
@@ -82,6 +84,8 @@ async def run_loop(run_dir: Path, *, session=None, paid=False, approve=lambda qu
     }
     try:
         baseline = await scene.inventory()
+        if expected_baseline is not None and baseline != expected_baseline:
+            raise RuntimeError("Assembly inventory changed before component")
         if scene.target in baseline:
             raise RuntimeError("Target already exists")
         expected = {**baseline, scene.target: "MESH"}
@@ -93,9 +97,9 @@ async def run_loop(run_dir: Path, *, session=None, paid=False, approve=lambda qu
                        "feedback": feedback, "executed": False}
             report["attempts"].append(attempt)
             report["stage"] = "model"
-            proposal = await planner.propose(feedback)
+            proposal = await planner.propose(feedback, scene, instruction)
             report["stage"] = "validate"
-            dimensions = Dimensions.parse(proposal)
+            dimensions = scene.dimension_type.parse(proposal)
             attempt["proposal"] = asdict(dimensions)
 
             if session is not None:
@@ -129,13 +133,14 @@ async def run_loop(run_dir: Path, *, session=None, paid=False, approve=lambda qu
             geometry = await scene.measure()
             attempt["geometry"] = geometry
             report["stage"] = "review"
-            inventory = await review(scene, folder, after, delta)
+            inventory = await review(scene, folder, after, delta, instruction)
             attempt["review"] = asdict(inventory)
             if not inventory.inventory_passed:
                 raise RuntimeError("Inventory review rejected")
             if geometry["spec_matches"]:
                 attempt["decision"] = "accept_dimensions"
-                report.update(status="success", stage="complete", reason="tyre_spec_matches")
+                reason = "tyre_spec_matches" if component is None else "component_spec_matches"
+                report.update(status="success", stage="complete", reason=reason)
                 break
             if not all(row["passed"] for row in geometry["center_checks"].values()):
                 raise RuntimeError("Centre drift cannot be corrected by scaling")
@@ -144,7 +149,7 @@ async def run_loop(run_dir: Path, *, session=None, paid=False, approve=lambda qu
                 report.update(status="correction_limit", reason="dimensions_still_outside_tolerance")
                 break
             attempt["decision"] = "correct_dimensions"
-            feedback = {"proposal": attempt["proposal"], "tolerance_m": TyreSpec().tolerance_m,
+            feedback = {"proposal": attempt["proposal"], "tolerance_m": scene.spec.tolerance_m,
                         "extent_error_m": {axis: row["error_m"]
                                            for axis, row in geometry["extent_checks"].items()}}
     except Declined:

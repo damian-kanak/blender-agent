@@ -1,0 +1,13 @@
+{
+  "criteria": [
+    "Define an upright 600 by 120 mm tyre with a 360 mm opening and a separate 360 by 90 mm annular rim with a 320 mm bore",
+    "Model and verify each component independently through the existing bounded supervised correction loop",
+    "Keep corrections confined to the owning object and reject identity or inventory drift",
+    "Measure the completed pair for common Y axle alignment, concentricity, axial centring and radial and axial fit",
+    "Reject invalid fit or missing evidence even when individual bounds pass",
+    "Default to offline simulation with no credentials or charges and retain explicit approval and shared budget controls",
+    "Write a consolidated assembly report including component attempts, measurements, fit checks, spending and stop reasons",
+    "Pass regression tests and verify both components in a fresh disposable Blender scene with simulated planning",
+    "Document usage, tolerances, limitations and evidence for human review"
+  ]
+}
