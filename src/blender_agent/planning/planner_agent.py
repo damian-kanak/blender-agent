@@ -27,6 +27,9 @@ class PlannerAgent:
         started = time.perf_counter()
         tasks = await self.provider.decompose(instruction)
         elapsed = time.perf_counter() - started
+        billed = getattr(self.provider, "settled_cost_usd", None)
+        if billed is not None:
+            self.planning_cost = Decimal(str(billed))
         self.planning_responses = 1
         self.planning_seconds = elapsed
         self.last_planning_request = {
