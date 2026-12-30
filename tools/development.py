@@ -9,6 +9,7 @@ import subprocess
 import sys
 from tempfile import NamedTemporaryFile
 
+import pr_evidence
 import project_state as inspector
 
 git = inspector.git
@@ -84,7 +85,10 @@ def start(root, state, target):
     require(state["branch"] == "main", "start_requires_main")
     require(state["remote"].get("remote") == "origin" and state["remote"]["branch"] == "main",
             "unexpected_main_upstream")
-    require(re.fullmatch(r"experiment-[a-z0-9]+(?:-[a-z0-9]+)*", target), "invalid_branch")
+    require(re.fullmatch(
+        r"(?:experiment-[a-z0-9]+(?:-[a-z0-9]+)*|feature/[a-z0-9]+(?:-[a-z0-9]+)*)",
+        target,
+    ), "invalid_branch")
     remote = heads(root)
     require("main" in remote, "missing_origin_main")
     check_competitors(root, target, remote, starting=True)
@@ -170,7 +174,7 @@ def committed_checklist(root, branch, main, head):
     require(isinstance(items, list) and items and all(
         isinstance(item, str) and item.strip() and item == item.strip() for item in items
     ) and len(set(items)) == len(items), "invalid_checklist")
-    return first, items
+    return first, items, spec
 
 
 def verify_acceptance(root, head, criteria):
@@ -194,7 +198,8 @@ def finish(root, state):
     require(pr["status"] == "open" and pr["matches_head"] and pr["base"] == "main"
             and not pr["draft"], "matching_open_pr_required")
     require(pr["review"] != "CHANGES_REQUESTED", "changes_requested")
-    for kind, record in state["evidence"].items():
+    for kind in ("tests", "acceptance"):
+        record = state["evidence"][kind]
         require(record["status"] == "current", kind + "_" + record["status"])
         require(record["result"] == "passed", kind + "_" + record["result"])
     remote_heads = heads(root)
@@ -206,11 +211,26 @@ def finish(root, state):
         git(root, "merge-base", "--is-ancestor", main, state["commit"])
     except subprocess.CalledProcessError:
         raise Blocked("update_from_origin_main") from None
-    first, criteria = committed_checklist(root, branch, main, state["commit"])
+    first, criteria, spec = committed_checklist(root, branch, main, state["commit"])
     verify_acceptance(root, state["commit"], criteria)
-    return {"criteria": criteria, "checklist_commit": first, "merge_by": "human_owner",
-            "base": main, "pr": pr["number"],
-            "approval_required": "merge", "commit": state["commit"]}
+    pr_review = None
+    if pr_evidence.is_modelling_experiment(branch, spec):
+        record = state["evidence"].get("pr_evidence", {"status": "missing"})
+        require(record["status"] == "current", "pr_evidence_" + record["status"])
+        require(record["result"] == "passed", "pr_evidence_" + record["result"])
+        try:
+            pr_review = pr_evidence.verify_modelling_pr_evidence(
+                root, state["commit"], branch, spec, pr,
+            )
+        except pr_evidence.EvidenceError as error:
+            raise Blocked(str(error)) from error
+    details = {"criteria": criteria, "checklist_commit": first, "merge_by": "human_owner",
+                 "base": main, "pr": pr["number"],
+                 "approval_required": "merge", "commit": state["commit"],
+                 "modelling_experiment": pr_evidence.is_modelling_experiment(branch, spec)}
+    if pr_review is not None:
+        details["pr_evidence"] = pr_review
+    return details
 
 
 def abandon(state):
@@ -228,7 +248,39 @@ def abandon(state):
                       "Reuse the ID only after all conflicting local and origin branches are gone"]}
 
 
-def perform(root, operation, before, target):
+def prepare_pr_evidence(root, state, options):
+    head = options.get("commit") or state["commit"]
+    limitations = options.get("limitations") or [
+        "Controlled correction may be verified offline; see experiment notes.",
+    ]
+    publish = {}
+    for item in options.get("publish") or []:
+        path, url = item.split("=", 1)
+        publish[path.replace("\\", "/")] = url
+    try:
+        record, description = pr_evidence.prepare_from_report(
+            root, head, options["pr"], options["report"], limitations, publish,
+        )
+        evidence_path, snippet_path = pr_evidence.write_prepared_evidence(
+            root, record, description,
+        )
+        _, report = pr_evidence.load_artifact_report(root, record)
+        pr_evidence.verify_geometry(root, record, report)
+        pr_evidence.verify_api_usage(record, report)
+        report_path, _ = pr_evidence.load_artifact_report(root, record)
+        pr_evidence.verify_embedded_images(root, record, None, report_path)
+    except pr_evidence.EvidenceError as error:
+        raise Blocked(str(error)) from error
+    return {
+        "commit": head,
+        "pr_number": options["pr"],
+        "artifact_report": record["artifact_report"],
+        "pr_evidence": str(evidence_path.relative_to(root)),
+        "pr_description_snippet": str(snippet_path.relative_to(root)),
+    }
+
+
+def perform(root, operation, before, target, options=None):
     if operation == "status":
         return "ok", {}
     require_idle(root)
@@ -241,6 +293,8 @@ def perform(root, operation, before, target):
         return "awaiting_approval", finish(root, before)
     if operation == "abandon":
         return "awaiting_approval", abandon(before)
+    if operation == "prepare-pr-evidence":
+        return "ok", prepare_pr_evidence(root, before, options or {})
     raise ValueError("Unknown operation")
 
 
@@ -265,7 +319,7 @@ def verify(root, operation, before, after, details):
         require(abandon(after) == details, "closure_plan_changed")
 
 
-def operate(root, operation, target=None, online=False):
+def operate(root, operation, target=None, online=False, options=None):
     live = online or operation in ("start", "finish", "abandon")
     report = {"operation": operation, "status": "error", "before": None, "after": None}
     try:
@@ -275,7 +329,7 @@ def operate(root, operation, target=None, online=False):
         with exclusive(root) if operation != "status" else nullcontext():
             if operation != "status":
                 require_same(before, inspector.inspect(root))
-            status, details = perform(root, operation, before, target)
+            status, details = perform(root, operation, before, target, options)
             after = report["after"] = inspector.inspect(root, live)
             verify(root, operation, before, after, details)
             report["status"] = status
@@ -301,11 +355,33 @@ def main():
     commands.add_parser("start").add_argument("branch")
     for name in ("test", "finish", "abandon"):
         commands.add_parser(name)
+    prepare = commands.add_parser(
+        "prepare-pr-evidence",
+        help="Build pr_evidence.json and a PR description snippet from a run report",
+    )
+    prepare.add_argument("--report", required=True,
+                         help="Path to output/.../report.json relative to repo root")
+    prepare.add_argument("--pr", type=int, required=True)
+    prepare.add_argument("--commit", help="Tested commit SHA (defaults to HEAD)")
+    prepare.add_argument("--limitation", action="append", dest="limitations")
+    prepare.add_argument(
+        "--publish", action="append",
+        help="Map artifact_path=published raw GitHub URL for each embedded image",
+    )
     args = parser.parse_args()
+    options = None
+    if args.operation == "prepare-pr-evidence":
+        options = {
+            "report": args.report,
+            "pr": args.pr,
+            "commit": args.commit,
+            "limitations": args.limitations,
+            "publish": args.publish,
+        }
     try:
         root = Path(git(Path.cwd(), "rev-parse", "--show-toplevel"))
         report = operate(root, args.operation, getattr(args, "branch", None),
-                         getattr(args, "online", False))
+                         getattr(args, "online", False), options)
     except ERRORS as error:
         report = {"operation": args.operation, "status": "error", "reason": str(error)}
     print(json.dumps(report, sort_keys=True, separators=(",", ":")))

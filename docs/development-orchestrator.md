@@ -99,6 +99,75 @@ local branches and live origin branches have been removed, `start` permits
 the ID again. There is no permanent reservation. Use a new checklist commit
 and new evidence for the replacement.
 
+## Modelling experiment PR evidence
+
+Branches whose name starts with `experiment-`, or whose checklist sets
+`"modelling_experiment": true`, must publish `output/evidence/pr_evidence.json`
+at the tested commit before `finish` succeeds. Feature and other non-modelling
+branches may set `"modelling_experiment": false` to skip visual requirements.
+
+`finish` already requires current `tests.json` and `acceptance.json`. For
+modelling experiments it also checks `pr_evidence.json` and, via the GitHub CLI,
+that the open PR description embeds every recorded image URL (typically
+`raw.githubusercontent.com/.../*.png`).
+
+Record geometry verification, API usage, elapsed time and known limitations
+from existing local run artifacts such as `output/multimodal/<run-id>/report.json`.
+Do not make new paid API requests to produce this file.
+
+Use **`prepare-pr-evidence`** to generate `output/evidence/pr_evidence.json` and
+`output/evidence/pr_description_snippet.md` from a consolidated run report:
+
+```bash
+python tools/development.py prepare-pr-evidence \
+  --report output/multimodal/<run-id>/report.json \
+  --pr <number> \
+  --limitation "Simulated correction verified offline." \
+  --publish output/multimodal/<run-id>/angles_0.png=https://raw.githubusercontent.com/.../assembly.png
+```
+
+Repeat `--publish` for every embedded image (`artifact_path=published raw URL`).
+`finish` cross-checks the record against `artifact_report`, requires PNG files
+under the run directory (final accepted attempt previews plus assembly when present),
+and checks the open PR body embeds each published URL.
+
+Geometry uses the **final accepting attempt** per component (after corrections).
+Single-component runs may omit `assembly.passed`; multi-component runs require
+`assembly.passed: true`.
+
+```json
+{
+  "commit": "<full tested SHA>",
+  "result": "passed",
+  "pr_number": 11,
+  "artifact_report": "output/multimodal/<run-id>/report.json",
+  "embedded_images": [{
+    "label": "tyre",
+    "artifact_path": "output/multimodal/<run-id>/tyre/attempt_1/angles_0.png",
+    "url": "https://raw.githubusercontent.com/.../tyre.png"
+  }],
+  "geometry_verification": {
+    "assembly_passed": true,
+    "components": {
+      "tyre": {"spec_matches": true, "attempt_index": 1, "corrections_applied": 1},
+      "rim": {"spec_matches": true, "attempt_index": 0, "corrections_applied": 0}
+    }
+  },
+  "api_usage": {
+    "text_requests": 2,
+    "vision_requests": 2,
+    "text_settled_usd": "0.0001705",
+    "vision_settled_usd": "0.00584400",
+    "total_settled_usd": "0.00601450",
+    "elapsed_seconds": 13.9
+  },
+  "known_limitations": ["Controlled correction exercised offline; live model may accept on first attempt."]
+}
+```
+
+`finish` blocks when PR evidence is missing, stale, failed, inconsistent with
+the artifact report, or when required images are not embedded in the PR body.
+
 ## Acceptance evidence
 
 The lead agent verifies the complete committed checklist using observed test,

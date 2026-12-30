@@ -22,7 +22,12 @@ def repo(tmp_path, monkeypatch):
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
     monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
     gh = tmp_path / "gh"
-    gh.write_text('#!/bin/sh\nprintf "%s" "${MOCK_PRS:-[]}"\n')
+    gh.write_text('#!/bin/sh\n'
+                  'if [ "$1" = pr ] && [ "$2" = view ]; then\n'
+                  '  printf \'{"body": %s}\\n\' "${MOCK_PR_BODY:-\\"\\"}"\n'
+                  '  exit 0\n'
+                  'fi\n'
+                  'printf "%s" "${MOCK_PRS:-[]}"\n')
     gh.chmod(0o755)
     root = tmp_path / "project"
     root.mkdir()
@@ -128,7 +133,7 @@ def feature(repo, monkeypatch, scenario="normal"):
         items = ["manual check", "capture"]
         if scenario == "duplicate":
             items.append("capture")
-        path.write_text(json.dumps({"criteria": items}))
+        path.write_text(json.dumps({"criteria": items, "modelling_experiment": False}))
         git(repo, "add", "docs")
         if scenario == "mixed":
             (repo / "code.py").write_text("x = 1")
@@ -240,6 +245,186 @@ def test_finish_enforces_committed_history(repo, monkeypatch, scenario, reason):
     record["criteria"] = {"manual check": True, "capture": True}
     (directory / "acceptance.json").write_text(json.dumps(record))
     assert invoke(repo, "finish", code=1)["reason"] == reason
+
+
+def modelling_feature(repo, monkeypatch):
+    git(repo, "switch", "-c", "experiment-20-pr-evidence")
+    path = repo / "docs/acceptance/experiment-20-pr-evidence.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"criteria": ["geometry ok", "capture ok"]}))
+    git(repo, "add", "docs")
+    git(repo, "commit", "-m", "checklist")
+    (repo / "work.py").write_text("x = 3")
+    git(repo, "add", "work.py")
+    git(repo, "commit", "-m", "new work")
+    git(repo, "push", "-u", "origin", "HEAD")
+    head = git(repo, "rev-parse", "HEAD")
+    row = {"number": 8, "state": "OPEN", "headRefOid": head, "baseRefName": "main",
+           "reviewDecision": "", "isDraft": False, "url": "example", "isCrossRepository": False}
+    monkeypatch.setenv("MOCK_PRS", json.dumps([row]))
+    return head, row["number"]
+
+
+def sample_modelling_artifacts(repo, head, pr_number):
+    run = repo / "output/multimodal/demo-run"
+    png = b"\x89PNG\r\n\x1a\n"
+    for path in (
+        run / "angles_0.png",
+        run / "tyre" / "attempt_1" / "angles_0.png",
+        run / "rim" / "attempt_0" / "angles_0.png",
+    ):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(png)
+    report = {
+        "status": "success",
+        "paid_responses": 2,
+        "vision_responses": 2,
+        "text_settled_cost_usd": "0.0001",
+        "vision_settled_cost_usd": "0.005",
+        "elapsed_seconds": 12.5,
+        "modelling_seconds": 3.0,
+        "assembly": {"passed": True},
+        "components": {
+            "tyre": {
+                "corrections_applied": 1,
+                "attempts": [
+                    {"index": 0, "geometry": {"spec_matches": False},
+                     "previews": ["attempt_0/angles_0.png"]},
+                    {"index": 1, "geometry": {"spec_matches": True},
+                     "decision": "accept_dimensions",
+                     "previews": ["attempt_1/angles_0.png"]},
+                ],
+            },
+            "rim": {
+                "corrections_applied": 0,
+                "attempts": [{
+                    "index": 0, "geometry": {"spec_matches": True},
+                    "decision": "accept_dimensions",
+                    "previews": ["attempt_0/angles_0.png"],
+                }],
+            },
+        },
+    }
+    (run / "report.json").write_text(json.dumps(report))
+    base = "https://raw.githubusercontent.com/acme/repo/" + head[:7]
+    images = [
+        {"label": "assembly", "artifact_path": "output/multimodal/demo-run/angles_0.png",
+         "url": f"{base}/assembly.png"},
+        {"label": "tyre", "artifact_path": "output/multimodal/demo-run/tyre/attempt_1/angles_0.png",
+         "url": f"{base}/tyre.png"},
+        {"label": "rim", "artifact_path": "output/multimodal/demo-run/rim/attempt_0/angles_0.png",
+         "url": f"{base}/rim.png"},
+    ]
+    body = "\n".join(f"![{item['label']}]({item['url']})" for item in images)
+    evidence = {
+        "commit": head,
+        "result": "passed",
+        "pr_number": pr_number,
+        "artifact_report": "output/multimodal/demo-run/report.json",
+        "embedded_images": images,
+        "geometry_verification": {
+            "assembly_passed": True,
+            "components": {
+                "tyre": {"spec_matches": True, "attempt_index": 1, "corrections_applied": 1},
+                "rim": {"spec_matches": True, "attempt_index": 0, "corrections_applied": 0},
+            },
+        },
+        "api_usage": {
+            "text_requests": 2,
+            "vision_requests": 2,
+            "text_settled_usd": "0.0001",
+            "vision_settled_usd": "0.005",
+            "total_settled_usd": "0.0051",
+            "elapsed_seconds": 12.5,
+            "modelling_seconds": 3.0,
+        },
+        "known_limitations": ["Simulated correction path documented separately from live."],
+    }
+    directory = repo / "output/evidence"
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "tests.json").write_text(json.dumps({"commit": head, "result": "passed"}))
+    (directory / "acceptance.json").write_text(json.dumps({
+        "commit": head,
+        "result": "passed",
+        "criteria": {"geometry ok": True, "capture ok": True},
+    }))
+    (directory / "pr_evidence.json").write_text(json.dumps(evidence))
+    return images[0]["url"], body
+
+
+def test_modelling_finish_blocks_without_pr_evidence(repo, monkeypatch):
+    head, _ = modelling_feature(repo, monkeypatch)
+    directory = repo / "output/evidence"
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "tests.json").write_text(json.dumps({"commit": head, "result": "passed"}))
+    (directory / "acceptance.json").write_text(json.dumps({
+        "commit": head, "result": "passed",
+        "criteria": {"geometry ok": True, "capture ok": True},
+    }))
+    assert invoke(repo, "finish", code=1)["reason"] == "pr_evidence_missing"
+
+
+def test_modelling_finish_passes_with_pr_evidence(repo, monkeypatch):
+    head, pr_number = modelling_feature(repo, monkeypatch)
+    image, body = sample_modelling_artifacts(repo, head, pr_number)
+    monkeypatch.setenv("MOCK_PR_BODY", json.dumps(body))
+    report = invoke(repo, "finish")
+    assert report["status"] == "awaiting_approval"
+    assert report["details"]["modelling_experiment"] is True
+    assert report["details"]["pr_evidence"]["embedded_images"] == 3
+    assert report["details"]["pr_evidence"]["components"] == ["tyre", "rim"]
+    assert image in body
+
+
+def test_modelling_finish_blocks_geometry_mismatch(repo, monkeypatch):
+    head, pr_number = modelling_feature(repo, monkeypatch)
+    _, body = sample_modelling_artifacts(repo, head, pr_number)
+    evidence = json.loads((repo / "output/evidence/pr_evidence.json").read_text())
+    evidence["geometry_verification"]["components"]["tyre"]["attempt_index"] = 0
+    (repo / "output/evidence/pr_evidence.json").write_text(json.dumps(evidence))
+    monkeypatch.setenv("MOCK_PR_BODY", json.dumps(body))
+    assert invoke(repo, "finish", code=1)["reason"] == "geometry_tyre_wrong_accepting_attempt"
+
+
+def test_prepare_pr_evidence_command(repo, monkeypatch):
+    head, pr_number = modelling_feature(repo, monkeypatch)
+    sample_modelling_artifacts(repo, head, pr_number)
+    publish = [
+        "output/multimodal/demo-run/angles_0.png=https://raw.githubusercontent.com/acme/repo/"
+        + head[:7] + "/assembly.png",
+        "output/multimodal/demo-run/tyre/attempt_1/angles_0.png=https://raw.githubusercontent.com"
+        "/acme/repo/" + head[:7] + "/tyre.png",
+        "output/multimodal/demo-run/rim/attempt_0/angles_0.png=https://raw.githubusercontent.com"
+        "/acme/repo/" + head[:7] + "/rim.png",
+    ]
+    report = invoke(
+        repo,
+        "prepare-pr-evidence",
+        "--report",
+        "output/multimodal/demo-run/report.json",
+        "--pr",
+        str(pr_number),
+        "--limitation",
+        "Offline correction verified.",
+        *sum([["--publish", item] for item in publish], []),
+    )
+    assert report["status"] == "ok"
+    assert (repo / "output/evidence/pr_evidence.json").is_file()
+    assert (repo / "output/evidence/pr_description_snippet.md").is_file()
+
+
+def test_non_modelling_finish_skips_pr_evidence(repo, monkeypatch):
+    head = feature(repo, monkeypatch)
+    directory = repo / "output/evidence"
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "tests.json").write_text(json.dumps({"commit": head, "result": "passed"}))
+    (directory / "acceptance.json").write_text(json.dumps({
+        "commit": head, "result": "passed",
+        "criteria": {"manual check": True, "capture": True},
+    }))
+    report = invoke(repo, "finish")
+    assert report["details"]["modelling_experiment"] is False
+    assert "pr_evidence" not in report["details"]
 
 
 def test_abandoned_id_reusable_only_after_both_refs_removed(repo, monkeypatch):
