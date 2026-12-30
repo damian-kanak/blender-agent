@@ -3,6 +3,7 @@ from dataclasses import asdict
 from decimal import Decimal
 import json
 from pathlib import Path
+import time
 
 from blender_agent.agents.modeller import configured_gateway
 from blender_agent.agents.reviewer import MockReviewProvider, ReviewerAgent, ReviewRequest
@@ -29,18 +30,34 @@ def simulated_proposal(feedback):
 
 
 class Planner:
-    def __init__(self, paid, approve):
+    def __init__(self, paid, approve, preflight=None):
         self.paid = paid
         self.approve = approve
+        self.preflight = preflight
+        self.preflight_report = None
         self.gateway = None
         self.cost = Decimal("0.00")
         self.responses = 0
+        self.input_tokens = 0
+        self.output_tokens = 0
+        self.modelling_seconds = 0.0
+        self.last_request = None
 
     async def propose(self, feedback, scene, instruction):
+        self.last_request = None
         if not self.paid:
+            started = time.perf_counter()
             if feedback is None and scene.initial_proposal is not None:
-                return json.dumps(asdict(scene.initial_proposal))
-            return simulated_proposal(feedback)
+                text = json.dumps(asdict(scene.initial_proposal))
+            else:
+                text = simulated_proposal(feedback)
+            elapsed = time.perf_counter() - started
+            self.modelling_seconds += elapsed
+            self.last_request = {
+                "source": "simulation", "input_tokens": 0, "output_tokens": 0,
+                "settled_cost_usd": "0.00", "modelling_seconds": elapsed,
+            }
+            return text
         dimensions = scene.dimension_type
         prompt = (instruction + " Return only JSON with absolute numeric fields "
                   f"diameter_m in {dimensions.diameter_range} and width_m in "
@@ -50,13 +67,26 @@ class Planner:
         if not self.approve("Read API configuration and authorize one billed text request "
                             "for component parameters (maximum 512 output tokens)?"):
             raise Declined
+        started = time.perf_counter()
         if self.gateway is None:
+            if self.preflight is not None:
+                self.preflight_report = self.preflight()
             self.gateway = configured_gateway()
         response = await self.gateway.generate(
             agent="modeller", prompt=prompt, max_output_tokens=512
         )
+        cost = self.gateway.pricing.calculate(response.input_tokens, response.output_tokens)
+        elapsed = time.perf_counter() - started
         self.responses += 1
-        self.cost += self.gateway.pricing.calculate(response.input_tokens, response.output_tokens)
+        self.cost += cost
+        self.input_tokens += response.input_tokens
+        self.output_tokens += response.output_tokens
+        self.modelling_seconds += elapsed
+        self.last_request = {
+            "source": "model", "input_tokens": response.input_tokens,
+            "output_tokens": response.output_tokens, "settled_cost_usd": str(cost),
+            "modelling_seconds": elapsed,
+        }
         return response.text
 
 
@@ -68,12 +98,14 @@ async def review(scene, folder, after, delta, instruction):
 
 
 async def run_loop(run_dir: Path, *, session=None, paid=False, approve=lambda question: False,
-                   component=None, instruction=INSTRUCTION, expected_baseline=None):
+                   component=None, instruction=INSTRUCTION, expected_baseline=None,
+                   preflight=None):
     """A new run owns one target. No rollback or retry after an uncertain mutation."""
+    started = time.perf_counter()
     run_dir.mkdir(parents=True, exist_ok=False)
     scene = component if component is not None else TyreScene(session)
     session = scene.session
-    planner = Planner(paid, approve)
+    planner = Planner(paid, approve, preflight=preflight)
     report = {
         "run_id": run_dir.name, "target": scene.target, "instruction": instruction,
         "scene_mode": "blender" if session is not None else "simulation",
@@ -98,6 +130,8 @@ async def run_loop(run_dir: Path, *, session=None, paid=False, approve=lambda qu
             report["attempts"].append(attempt)
             report["stage"] = "model"
             proposal = await planner.propose(feedback, scene, instruction)
+            if planner.last_request is not None:
+                attempt["model"] = planner.last_request
             report["stage"] = "validate"
             dimensions = scene.dimension_type.parse(proposal)
             attempt["proposal"] = asdict(dimensions)
@@ -162,6 +196,12 @@ async def run_loop(run_dir: Path, *, session=None, paid=False, approve=lambda qu
     finally:
         report["paid_responses"] = planner.responses
         report["settled_cost_usd"] = str(planner.cost)
+        report["input_tokens"] = planner.input_tokens
+        report["output_tokens"] = planner.output_tokens
+        report["modelling_seconds"] = planner.modelling_seconds
+        report["elapsed_seconds"] = time.perf_counter() - started
+        if planner.preflight_report is not None:
+            report["pricing_preflight"] = planner.preflight_report
         if planner.gateway is not None:
             try:
                 totals = planner.gateway.ledger.totals()
