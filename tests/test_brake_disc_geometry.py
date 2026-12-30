@@ -9,6 +9,16 @@ from blender_agent.planning.providers import motorcycle_front_wheel_plan
 from blender_agent.planning.specifications import bind_brake_disc_scene
 
 
+def test_brake_disc_simulation_centre_follows_axial_offset():
+    task = next(t for t in motorcycle_front_wheel_plan("wheel") if t.component == "brake_discs")
+    scene = BrakeDiscScene(None, None, {}, "left")
+    bind_brake_disc_scene(task, scene, "left")
+    asyncio.run(scene.apply(scene.initial_proposal))
+    geometry = asyncio.run(scene.measure())
+    assert geometry["center_checks"]["Y"]["expected_m"] == pytest.approx(0.03)
+    assert geometry["center_checks"]["Y"]["passed"] is True
+
+
 def test_brake_disc_scene_matches_planned_specification():
     task = next(t for t in motorcycle_front_wheel_plan("wheel") if t.component == "brake_discs")
     scene = BrakeDiscScene(None, None, {}, "left")

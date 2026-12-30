@@ -125,6 +125,7 @@ class TyreScene:
             diameter, width, _ = self.profile_template_spec().extents_m
             radial = dimensions.diameter_m / diameter
             axial = dimensions.width_m / width
+            cx, cy, cz = self.spec.center_m
             code = f"""import bpy, math, json
 if bpy.context.mode != "OBJECT":
     raise ValueError("Object Mode required")
@@ -137,8 +138,11 @@ profile = {self.profile!r}
 name = {self.target!r}
 owner = {self.owner!r}
 expected = {self.identity!r}
+units = scene.unit_settings
+unit = 1.0 if units.system == "NONE" else units.scale_length
 {CREATE if self.identity is None else CHECK}
 obj.scale = ({radial!r}, {axial!r}, {radial!r})
+obj.location = ({cx!r} / unit, {cy!r} / unit, {cz!r} / unit)
 bpy.context.view_layer.update()
 print("TYRE_APPLIED:" + json.dumps([scene.session_uid, obj.session_uid, obj.data.session_uid]))
 """

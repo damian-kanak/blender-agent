@@ -263,6 +263,9 @@ async def run_brake_discs(
         bind_brake_disc_scene(task, scene, side)
         key = f"brake_disc_{side}"
         parts[key] = scene
+        if session is not None:
+            inventory.clear()
+            inventory.update(await scene.inventory())
         component_report = await run_loop(
             run_dir / key,
             component=scene,
