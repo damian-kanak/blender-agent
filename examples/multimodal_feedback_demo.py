@@ -10,7 +10,10 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 from assembly_demo import isolated_scene
-from blender_agent.agents.multimodal_feedback import run_multimodal_assembly
+from blender_agent.agents.multimodal_feedback import (
+    bounded_multimodal_estimate,
+    run_multimodal_assembly,
+)
 from blender_agent.blender.orchestration import write_json
 from supervised_demo import confirm
 
@@ -23,7 +26,16 @@ async def main():
                         help="Request approval before each billed text proposal")
     parser.add_argument("--live-vision", action="store_true",
                         help="Request approval before each billed visual review")
+    parser.add_argument("--estimate", action="store_true",
+                        help="Verify pricing and print the bounded multimodal estimate")
     args = parser.parse_args()
+    if args.estimate:
+        print(json.dumps(bounded_multimodal_estimate(
+            paid=args.paid,
+            blender=args.blender or args.live_vision,
+            live_vision=args.live_vision,
+        ), indent=2))
+        return 0
     folder = Path("output/multimodal") / uuid4().hex
     print("Report:", (folder / "report.json").resolve(), flush=True)
     if args.live_vision and not args.blender:

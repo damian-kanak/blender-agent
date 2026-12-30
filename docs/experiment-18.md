@@ -24,9 +24,21 @@ uv run python examples/multimodal_feedback_demo.py --blender
 ```
 
 Text proposals stay opt-in with `--paid` and reuse the Experiment 17 pricing
-preflight, per-request budget quotes and shared production ledger. Visual
-review stays opt-in with `--live-vision`, uses the Experiment 13B vision profile,
-quotes each review before approval and shares the same ledger.
+preflight, bounded experiment estimate, per-request budget quotes and shared
+production ledger. Visual review stays opt-in with `--live-vision`, uses the
+Experiment 13B vision profile, quotes each review before approval and shares the
+same ledger only in live mode. Offline and Blender simulated vision never write
+to the production ledger.
+
+Print the bounded live estimate without billing:
+
+```sh
+uv run python examples/multimodal_feedback_demo.py --estimate --paid --blender --live-vision
+```
+
+Each attempt records `visual_assessment_mode` (`geometry_simulation`,
+`provider_simulation`, or `live_model`) plus separate `text_settled_cost_usd`
+and `vision_settled_cost_usd` totals in the consolidated report.
 
 A declined estimate or review, invalid response, exhausted budget, or failed
 fit check stops the run with a consolidated report. No model-supplied Python

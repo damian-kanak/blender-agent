@@ -22,7 +22,7 @@ def simulated_visual_from_geometry(geometry):
     )
 
 
-def combine_findings(inventory, geometry, visual):
+def combine_findings(inventory, geometry, visual, *, visual_assessment_mode="not_assessed"):
     visual_findings = list(visual.findings) if visual is not None else []
     visual_checks = list(visual.requested_checks) if visual is not None else []
     combined = []
@@ -37,6 +37,7 @@ def combine_findings(inventory, geometry, visual):
         "inventory_passed": inventory.inventory_passed,
         "visual_verdict": visual.verdict if visual is not None else "not_assessed",
         "visual_status": "assessed" if visual is not None else "not_assessed",
+        "visual_assessment_mode": visual_assessment_mode,
         "inventory_findings": list(inventory.findings),
         "visual_findings": visual_findings,
         "requested_checks": sorted(
@@ -48,13 +49,15 @@ def combine_findings(inventory, geometry, visual):
 
 async def multimodal_review(scene, folder, geometry, instruction, *,
                             visual_reviewer=None, approve_vision=lambda _: False):
+    visual_request = None
     if scene.session is not None:
         inventory = await ReviewerAgent(MockReviewProvider()).review_run(
             folder, scene.target, instruction,
         )
         visual = None
+        visual_mode = "not_assessed"
         if visual_reviewer is not None and (folder / "caption.txt").is_file():
-            prompt, image = await prepare_review(folder, scene.target)
+            prompt, image = await prepare_review(folder, scene.target, instruction)
             plan = estimate(prompt)
             question = (
                 f"Remaining shared ledger budget applies. Vision estimate ${plan.reserved_usd} "
@@ -64,7 +67,8 @@ async def multimodal_review(scene, folder, geometry, instruction, *,
             if not approve_vision(question):
                 from blender_agent.agents.supervised import Declined
                 raise Declined
-            visual = await visual_reviewer.review(prompt, image)
+            visual, visual_request = await visual_reviewer.review(prompt, image)
+            visual_mode = visual_request["assessment_mode"]
     else:
         delta = json.loads((folder / "delta.json").read_text())
         after = json.loads((folder / "after.json").read_text())
@@ -73,9 +77,14 @@ async def multimodal_review(scene, folder, geometry, instruction, *,
         )
         inventory = await MockReviewProvider().review(request)
         visual = simulated_visual_from_geometry(geometry)
-    combined = combine_findings(inventory, geometry, visual)
+        visual_mode = "geometry_simulation"
+    combined = combine_findings(
+        inventory, geometry, visual, visual_assessment_mode=visual_mode,
+    )
     return {
         "inventory": asdict(inventory),
         "visual": asdict(visual) if visual is not None else None,
+        "visual_assessment_mode": visual_mode,
+        "visual_request": visual_request,
         "combined": combined,
     }
