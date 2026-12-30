@@ -110,9 +110,10 @@ def test_default_offline_multimodal_assembly(tmp_path, monkeypatch):
     assert report["vision_responses"] == 0
     assert Decimal(report["text_settled_cost_usd"]) == 0
     assert Decimal(report["vision_settled_cost_usd"]) == 0
-    assert report["visual_status"] == "assessed"
+    assert report["visual_status"] == "simulated"
     tyre = report["components"]["tyre"]
     first, second = tyre["attempts"]
+    assert first["multimodal_review"]["combined"]["visual_status"] == "simulated"
     assert first["multimodal_review"]["visual_assessment_mode"] == "geometry_simulation"
     assert first["multimodal_review"]["visual_request"] is None
     assert first["multimodal_review"]["combined"]["geometry_verified"] is False
@@ -273,6 +274,37 @@ def test_vision_request_totals_track_settled_requests():
     assert cost == Decimal("0.0018")
     assert input_tokens == 1800
     assert output_tokens == 100
+
+
+def test_reviewer_init_failure_writes_report(tmp_path, monkeypatch):
+    def boom(**kwargs):
+        if kwargs.get("live"):
+            raise ValueError("missing vision credentials")
+        return multimodal_feedback.SimulatedVisualReviewer(), None, None
+
+    monkeypatch.setattr(multimodal_feedback, "build_visual_reviewer", boom)
+    path = tmp_path / "wheel"
+    report = asyncio.run(multimodal_feedback.run_multimodal_assembly(
+        path, session=object(), live_vision=True, approve=lambda _: True,
+    ))
+    assert json.loads((path / "report.json").read_text())["stage"] == "reviewer_init"
+    assert report["status"] == "failed"
+    assert report["stage"] == "reviewer_init"
+
+
+def test_limited_live_estimate_caps_requests(tmp_path, monkeypatch):
+    monkeypatch.setattr(multimodal_feedback, "load_config", lambda: VALID_CONFIG)
+    estimate = multimodal_feedback.limited_live_experiment_estimate(
+        lambda: multimodal_feedback.pricing_preflight(
+            lambda: VALID_CONFIG, tmp_path / "ledger.db",
+        ),
+    )
+    assert estimate["limited_live"] is True
+    assert estimate["max_text_requests"] == 4
+    assert estimate["max_vision_requests"] == 4
+    assert len(estimate["text_requests"]) == 4
+    assert len(estimate["vision_requests"]) == 4
+    assert estimate["approved_spending_allowance_usd"] == estimate["estimated_maximum_cost_usd"]
 
 
 def test_bounded_multimodal_estimate_splits_text_and_vision(tmp_path, monkeypatch):

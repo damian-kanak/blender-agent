@@ -30,11 +30,16 @@ Experiment 13B vision profile, quotes each review before approval and shares the
 same ledger only in live mode. Offline and Blender simulated vision never write
 to the production ledger.
 
-Print the bounded live estimate without billing:
+Print the bounded live estimate without billing. For the capped live experiment
+(four text and four vision requests, one correction per component):
 
 ```sh
-uv run python examples/multimodal_feedback_demo.py --estimate --paid --blender --live-vision
+uv run python examples/multimodal_feedback_demo.py --estimate --limited
 ```
+
+The full worst-case ceiling (six text and six vision requests) remains available
+with `--estimate --paid --blender --live-vision`. Offline and simulated Blender
+runs record `visual_status: simulated`; live vision records `assessed`.
 
 Each attempt records `visual_assessment_mode` (`geometry_simulation`,
 `provider_simulation`, or `live_model`) plus separate `text_settled_cost_usd`

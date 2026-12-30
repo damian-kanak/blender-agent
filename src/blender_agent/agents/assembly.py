@@ -4,6 +4,7 @@ from decimal import Decimal
 from pathlib import Path
 import time
 
+from blender_agent.agents.multimodal_review import aggregate_visual_status
 from blender_agent.agents.supervised import run_loop
 from blender_agent.blender.observation import capture_target
 from blender_agent.blender.orchestration import INSTRUCTION, write_json
@@ -17,7 +18,7 @@ RIM_INSTRUCTION = (
 
 async def assemble(run_dir: Path, *, session=None, scene_id=None, paid=False,
                    approve=lambda question: False, preflight=None, multimodal=False,
-                   visual_reviewer=None, approve_vision=None):
+                   visual_reviewer=None, approve_vision=None, request_limits=None):
     started = time.perf_counter()
     run_dir.mkdir(parents=True, exist_ok=False)
     inventory = {}
@@ -42,6 +43,7 @@ async def assemble(run_dir: Path, *, session=None, scene_id=None, paid=False,
                 paid=paid, approve=approve, expected_baseline=expected,
                 preflight=preflight, multimodal=multimodal,
                 visual_reviewer=visual_reviewer, approve_vision=approve_vision,
+                request_limits=request_limits,
             )
             report["components"][part.kind] = component
             # Nested reports use paths relative to the assembly directory.
@@ -84,5 +86,7 @@ async def assemble(run_dir: Path, *, session=None, scene_id=None, paid=False,
         if snapshots:
             report["pricing_preflight"] = snapshots[0]
             report["pricing_preflights"] = snapshots
+        if multimodal:
+            report["visual_status"] = aggregate_visual_status(report["components"])
         write_json(run_dir / "report.json", report)
     return report

@@ -1,5 +1,6 @@
 """Multimodal inventory, geometry and visual findings for Experiment 18."""
 from dataclasses import asdict
+from decimal import Decimal
 import json
 
 from blender_agent.agents.reviewer import MockReviewProvider, ReviewerAgent, ReviewRequest
@@ -22,6 +23,30 @@ def simulated_visual_from_geometry(geometry):
     )
 
 
+def visual_status_for_mode(visual_assessment_mode):
+    if visual_assessment_mode == "live_model":
+        return "assessed"
+    if visual_assessment_mode in ("geometry_simulation", "provider_simulation"):
+        return "simulated"
+    return "not_assessed"
+
+
+def aggregate_visual_status(components):
+    modes = []
+    for component in (components or {}).values():
+        for attempt in component.get("attempts", []):
+            modes.append(
+                (attempt.get("multimodal_review") or {}).get(
+                    "visual_assessment_mode", "not_assessed",
+                )
+            )
+    if any(mode == "live_model" for mode in modes):
+        return "assessed"
+    if any(mode in ("geometry_simulation", "provider_simulation") for mode in modes):
+        return "simulated"
+    return "not_assessed"
+
+
 def combine_findings(inventory, geometry, visual, *, visual_assessment_mode="not_assessed"):
     visual_findings = list(visual.findings) if visual is not None else []
     visual_checks = list(visual.requested_checks) if visual is not None else []
@@ -36,7 +61,7 @@ def combine_findings(inventory, geometry, visual, *, visual_assessment_mode="not
         "geometry_verified": bool(geometry.get("spec_matches")),
         "inventory_passed": inventory.inventory_passed,
         "visual_verdict": visual.verdict if visual is not None else "not_assessed",
-        "visual_status": "assessed" if visual is not None else "not_assessed",
+        "visual_status": visual_status_for_mode(visual_assessment_mode),
         "visual_assessment_mode": visual_assessment_mode,
         "inventory_findings": list(inventory.findings),
         "visual_findings": visual_findings,
@@ -48,7 +73,8 @@ def combine_findings(inventory, geometry, visual, *, visual_assessment_mode="not
 
 
 async def multimodal_review(scene, folder, geometry, instruction, *,
-                            visual_reviewer=None, approve_vision=lambda _: False):
+                            visual_reviewer=None, approve_vision=lambda _: False,
+                            request_limits=None):
     visual_request = None
     if scene.session is not None:
         inventory = await ReviewerAgent(MockReviewProvider()).review_run(
@@ -64,10 +90,14 @@ async def multimodal_review(scene, folder, geometry, instruction, *,
                 f"for model {MODEL} ({plan.image_tokens} image allowance tokens, "
                 f"{plan.max_output_tokens} max output). Authorize one visual review?"
             )
+            if request_limits is not None:
+                request_limits.before_vision(Decimal(plan.reserved_usd))
             if not approve_vision(question):
                 from blender_agent.agents.supervised import Declined
                 raise Declined
             visual, visual_request = await visual_reviewer.review(prompt, image)
+            if request_limits is not None:
+                request_limits.after_vision(Decimal(visual_request["settled_cost_usd"]))
             visual_mode = visual_request["assessment_mode"]
     else:
         delta = json.loads((folder / "delta.json").read_text())

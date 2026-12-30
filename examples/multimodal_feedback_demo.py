@@ -12,10 +12,9 @@ from mcp.client.stdio import stdio_client
 from assembly_demo import isolated_scene
 from blender_agent.agents.multimodal_feedback import (
     bounded_multimodal_estimate,
+    limited_live_experiment_estimate,
     run_multimodal_assembly,
 )
-from blender_agent.blender.orchestration import write_json
-from supervised_demo import confirm
 
 
 async def main():
@@ -26,16 +25,32 @@ async def main():
                         help="Request approval before each billed text proposal")
     parser.add_argument("--live-vision", action="store_true",
                         help="Request approval before each billed visual review")
+    parser.add_argument("--limited", action="store_true",
+                        help="Cap the live path at four text and four vision requests")
     parser.add_argument("--estimate", action="store_true",
                         help="Verify pricing and print the bounded multimodal estimate")
+    parser.add_argument("--yes", action="store_true",
+                        help="Approve estimate and request prompts non-interactively")
     args = parser.parse_args()
     if args.estimate:
-        print(json.dumps(bounded_multimodal_estimate(
-            paid=args.paid,
-            blender=args.blender or args.live_vision,
-            live_vision=args.live_vision,
-        ), indent=2))
+        if args.limited:
+            estimate = limited_live_experiment_estimate()
+        else:
+            estimate = bounded_multimodal_estimate(
+                paid=args.paid,
+                blender=args.blender or args.live_vision,
+                live_vision=args.live_vision,
+            )
+        print(json.dumps(estimate, indent=2))
         return 0
+
+    def approve(question: str) -> bool:
+        if args.yes:
+            print("AUTO-APPROVE:", question)
+            return True
+        from supervised_demo import confirm
+        return confirm(question)
+
     folder = Path("output/multimodal") / uuid4().hex
     print("Report:", (folder / "report.json").resolve(), flush=True)
     if args.live_vision and not args.blender:
@@ -43,7 +58,8 @@ async def main():
         return 2
     if not args.blender:
         report = await run_multimodal_assembly(
-            folder, paid=args.paid, live_vision=args.live_vision, approve=confirm,
+            folder, paid=args.paid, live_vision=args.live_vision,
+            limited_live=args.limited, approve=approve,
         )
     else:
         name = "Wheel18_" + folder.name[:12]
@@ -61,14 +77,21 @@ async def main():
                         report = await run_multimodal_assembly(
                             folder, session=session, scene_id=scene_id,
                             paid=args.paid, live_vision=args.live_vision,
-                            approve=confirm,
+                            limited_live=args.limited, approve=approve,
                         )
         except Exception as error:
-            folder.mkdir(exist_ok=True, parents=True)
-            failure = {"status": "failed", "stage": "transport_or_scene", "scene": name,
-                       "reason": type(error).__name__}
-            path = folder / "report.json"
-            write_json(folder / "transport_failure.json" if path.exists() else path, failure)
+            failure = {
+                "run_id": folder.name,
+                "status": "failed",
+                "stage": "transport_or_scene",
+                "scene": name,
+                "reason": str(error),
+                "multimodal": True,
+            }
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "report.json").write_text(
+                json.dumps(failure, indent=2) + "\n", encoding="utf-8",
+            )
             print("Check the Blender window and report before retrying.")
             return 2
     summary = {k: v for k, v in report.items() if k != "components"}

@@ -70,10 +70,11 @@ def simulated_proposal(feedback):
 
 
 class Planner:
-    def __init__(self, paid, approve, preflight=None):
+    def __init__(self, paid, approve, preflight=None, request_limits=None):
         self.paid = paid
         self.approve = approve
         self.preflight = preflight
+        self.request_limits = request_limits
         self.preflight_report = None
         self.gateway = None
         self.cost = Decimal("0.00")
@@ -116,6 +117,8 @@ class Planner:
                         "for component parameters (maximum 512 output tokens)?")
         if not self.approve(question):
             raise Declined
+        if quote is not None and self.request_limits is not None:
+            self.request_limits.before_text(Decimal(quote["estimated_cost_usd"]))
         started = time.perf_counter()
         if self.preflight is not None:
             self.preflight_report = self.preflight()
@@ -143,6 +146,8 @@ class Planner:
         if quote is not None:
             self.last_request["estimated_cost_usd"] = quote["estimated_cost_usd"]
             self.last_request["available_usd"] = quote["available_usd"]
+        if self.request_limits is not None:
+            self.request_limits.after_text(cost)
         return response.text
 
 
@@ -156,7 +161,7 @@ async def review(scene, folder, after, delta, instruction):
 async def run_loop(run_dir: Path, *, session=None, paid=False, approve=lambda question: False,
                    component=None, instruction=INSTRUCTION, expected_baseline=None,
                    preflight=None, multimodal=False, visual_reviewer=None,
-                   approve_vision=None):
+                   approve_vision=None, request_limits=None):
     """A new run owns one target. No rollback or retry after an uncertain mutation."""
     started = time.perf_counter()
     if approve_vision is None:
@@ -164,7 +169,7 @@ async def run_loop(run_dir: Path, *, session=None, paid=False, approve=lambda qu
     run_dir.mkdir(parents=True, exist_ok=False)
     scene = component if component is not None else TyreScene(session)
     session = scene.session
-    planner = Planner(paid, approve, preflight=preflight)
+    planner = Planner(paid, approve, preflight=preflight, request_limits=request_limits)
     report = {
         "run_id": run_dir.name, "target": scene.target, "instruction": instruction,
         "scene_mode": "blender" if session is not None else "simulation",
@@ -231,6 +236,7 @@ async def run_loop(run_dir: Path, *, session=None, paid=False, approve=lambda qu
                     scene, folder, geometry, instruction,
                     visual_reviewer=visual_reviewer if session is not None else None,
                     approve_vision=approve_vision,
+                    request_limits=request_limits,
                 )
                 attempt["multimodal_review"] = multimodal_result
                 attempt["review"] = multimodal_result["inventory"]
