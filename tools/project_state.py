@@ -170,6 +170,13 @@ def inspect(root, online=False):
     pr = pull_request(root, branch, head, online)
     records = {kind: evidence(root / "output" / "evidence" / (kind + ".json"), head)
                for kind in ("tests", "acceptance")}
+    try:
+        import pr_evidence as pr_evidence_module
+        records["pr_evidence"] = pr_evidence_module.evidence_status(
+            root / "output" / "evidence" / "pr_evidence.json", head,
+        )
+    except ImportError:
+        records["pr_evidence"] = {"status": "missing"}
     issues = []
     if dirty:
         issues.append("dirty_worktree")
@@ -196,7 +203,8 @@ def inspect(root, online=False):
     if not any(tree["current"] and tree["commit"] == head and tree["branch"] == branch
                for tree in trees):
         issues.append("worktree_head_mismatch")
-    for kind, record in records.items():
+    for kind in ("tests", "acceptance"):
+        record = records[kind]
         if record["status"] != "current":
             issues.append(kind + "_" + record["status"])
         elif record["result"] != "passed":

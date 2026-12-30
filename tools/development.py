@@ -9,6 +9,7 @@ import subprocess
 import sys
 from tempfile import NamedTemporaryFile
 
+import pr_evidence
 import project_state as inspector
 
 git = inspector.git
@@ -84,7 +85,10 @@ def start(root, state, target):
     require(state["branch"] == "main", "start_requires_main")
     require(state["remote"].get("remote") == "origin" and state["remote"]["branch"] == "main",
             "unexpected_main_upstream")
-    require(re.fullmatch(r"experiment-[a-z0-9]+(?:-[a-z0-9]+)*", target), "invalid_branch")
+    require(re.fullmatch(
+        r"(?:experiment-[a-z0-9]+(?:-[a-z0-9]+)*|feature/[a-z0-9]+(?:-[a-z0-9]+)*)",
+        target,
+    ), "invalid_branch")
     remote = heads(root)
     require("main" in remote, "missing_origin_main")
     check_competitors(root, target, remote, starting=True)
@@ -170,7 +174,7 @@ def committed_checklist(root, branch, main, head):
     require(isinstance(items, list) and items and all(
         isinstance(item, str) and item.strip() and item == item.strip() for item in items
     ) and len(set(items)) == len(items), "invalid_checklist")
-    return first, items
+    return first, items, spec
 
 
 def verify_acceptance(root, head, criteria):
@@ -194,7 +198,8 @@ def finish(root, state):
     require(pr["status"] == "open" and pr["matches_head"] and pr["base"] == "main"
             and not pr["draft"], "matching_open_pr_required")
     require(pr["review"] != "CHANGES_REQUESTED", "changes_requested")
-    for kind, record in state["evidence"].items():
+    for kind in ("tests", "acceptance"):
+        record = state["evidence"][kind]
         require(record["status"] == "current", kind + "_" + record["status"])
         require(record["result"] == "passed", kind + "_" + record["result"])
     remote_heads = heads(root)
@@ -206,11 +211,26 @@ def finish(root, state):
         git(root, "merge-base", "--is-ancestor", main, state["commit"])
     except subprocess.CalledProcessError:
         raise Blocked("update_from_origin_main") from None
-    first, criteria = committed_checklist(root, branch, main, state["commit"])
+    first, criteria, spec = committed_checklist(root, branch, main, state["commit"])
     verify_acceptance(root, state["commit"], criteria)
-    return {"criteria": criteria, "checklist_commit": first, "merge_by": "human_owner",
-            "base": main, "pr": pr["number"],
-            "approval_required": "merge", "commit": state["commit"]}
+    pr_review = None
+    if pr_evidence.is_modelling_experiment(branch, spec):
+        record = state["evidence"].get("pr_evidence", {"status": "missing"})
+        require(record["status"] == "current", "pr_evidence_" + record["status"])
+        require(record["result"] == "passed", "pr_evidence_" + record["result"])
+        try:
+            pr_review = pr_evidence.verify_modelling_pr_evidence(
+                root, state["commit"], branch, spec, pr,
+            )
+        except pr_evidence.EvidenceError as error:
+            raise Blocked(str(error)) from error
+    details = {"criteria": criteria, "checklist_commit": first, "merge_by": "human_owner",
+                 "base": main, "pr": pr["number"],
+                 "approval_required": "merge", "commit": state["commit"],
+                 "modelling_experiment": pr_evidence.is_modelling_experiment(branch, spec)}
+    if pr_review is not None:
+        details["pr_evidence"] = pr_review
+    return details
 
 
 def abandon(state):

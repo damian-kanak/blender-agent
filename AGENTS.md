@@ -56,6 +56,12 @@ checks. Only the human owner performs the final merge. Coding agents never merge
    available. A PR can be open while acceptance is pending. Report missing,
    stale or failed checks explicitly. Never present a blocked finish as ready
    to merge. For proposed closure use `python tools/development.py abandon`.
+   Modelling experiments (`experiment-*` branches or
+   `"modelling_experiment": true` in the checklist) also require
+   `output/evidence/pr_evidence.json` at the tested commit and embedded
+   visual evidence in the PR description, plus geometry, API cost, timing and
+   limitations copied from existing local run artifacts. Non-modelling work
+   should set `"modelling_experiment": false` when screenshots are not required.
 3. Both operations prepare plans only. Hand the final merge to the human
    owner. An abandoned experiment may be deleted only after explicit human
    approval for that branch, commit and scope. Obtain approval before closing
