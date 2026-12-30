@@ -115,16 +115,43 @@ Record geometry verification, API usage, elapsed time and known limitations
 from existing local run artifacts such as `output/multimodal/<run-id>/report.json`.
 Do not make new paid API requests to produce this file.
 
+Use **`prepare-pr-evidence`** to generate `output/evidence/pr_evidence.json` and
+`output/evidence/pr_description_snippet.md` from a consolidated run report:
+
+```bash
+python tools/development.py prepare-pr-evidence \
+  --report output/multimodal/<run-id>/report.json \
+  --pr <number> \
+  --limitation "Simulated correction verified offline." \
+  --publish output/multimodal/<run-id>/angles_0.png=https://raw.githubusercontent.com/.../assembly.png
+```
+
+Repeat `--publish` for every embedded image (`artifact_path=published raw URL`).
+`finish` cross-checks the record against `artifact_report`, requires PNG files
+under the run directory (final accepted attempt previews plus assembly when present),
+and checks the open PR body embeds each published URL.
+
+Geometry uses the **final accepting attempt** per component (after corrections).
+Single-component runs may omit `assembly.passed`; multi-component runs require
+`assembly.passed: true`.
+
 ```json
 {
   "commit": "<full tested SHA>",
   "result": "passed",
   "pr_number": 11,
   "artifact_report": "output/multimodal/<run-id>/report.json",
-  "embedded_images": [{"label": "assembly", "url": "https://raw.githubusercontent.com/.../assembly-four-view.png"}],
+  "embedded_images": [{
+    "label": "tyre",
+    "artifact_path": "output/multimodal/<run-id>/tyre/attempt_1/angles_0.png",
+    "url": "https://raw.githubusercontent.com/.../tyre.png"
+  }],
   "geometry_verification": {
     "assembly_passed": true,
-    "components": {"tyre": {"spec_matches": true}, "rim": {"spec_matches": true}}
+    "components": {
+      "tyre": {"spec_matches": true, "attempt_index": 1, "corrections_applied": 1},
+      "rim": {"spec_matches": true, "attempt_index": 0, "corrections_applied": 0}
+    }
   },
   "api_usage": {
     "text_requests": 2,
