@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from blender_agent.coordination.contracts import AgentExecutionContext, invoke_task_agent
+from blender_agent.development.acceptance_prerequisites import run_tests_execution_result
 from blender_agent.development.acceptance_observations import acceptance_observations
 from blender_agent.development.agents.acceptance_writer import RecordAcceptanceAgent
 from blender_agent.development.providers import standard_development_workflow_plan, workflow_task_from_plan
@@ -76,7 +77,10 @@ def test_acceptance_writer_creates_current_evidence_in_git_repo(dev_repo):
     result = asyncio.run(invoke_task_agent(
         agent,
         task,
-        AgentExecutionContext("integration"),
+        AgentExecutionContext(
+            "integration",
+            completed={"run_tests": run_tests_execution_result(branch=branch, head=head)},
+        ),
     ))
     assert result.status == "success"
     assert result.outputs["head"] == head
@@ -99,7 +103,14 @@ def test_stale_observations_do_not_write_passing_acceptance_evidence(dev_repo):
         repo,
         observation_provider=lambda task, ctx: acceptance_observations(commit=stale, criteria=observed),
     )
-    result = asyncio.run(invoke_task_agent(agent, task, AgentExecutionContext("integration-stale")))
+    result = asyncio.run(invoke_task_agent(
+        agent,
+        task,
+        AgentExecutionContext(
+            "integration-stale",
+            completed={"run_tests": run_tests_execution_result(branch=branch, head=head)},
+        ),
+    ))
     assert result.status == "failed"
     assert result.reason == "observations_stale"
     evidence_path = repo / "output/evidence/acceptance.json"

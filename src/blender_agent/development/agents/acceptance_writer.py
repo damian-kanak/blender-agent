@@ -6,6 +6,7 @@ from typing import Any, Callable
 
 from blender_agent.coordination.contracts import AgentExecutionContext, AgentExecutionResult
 from blender_agent.development.acceptance_observations import validate_acceptance_observations
+from blender_agent.development.acceptance_prerequisites import verify_acceptance_prerequisites
 from blender_agent.development.checklist import verify_checklist_ancestry
 from blender_agent.development.evidence import verify_recorded_acceptance, write_acceptance_evidence
 from blender_agent.development.orchestrator_client import fetch_development_status
@@ -56,15 +57,17 @@ class RecordAcceptanceAgent:
         if worktree_reason is not None:
             return _failed(task, worktree_reason)
 
+        prerequisites = verify_acceptance_prerequisites(
+            self._repo_root,
+            context,
+            worktree=before,
+        )
+        if prerequisites is not None:
+            reason, outputs = prerequisites
+            return _failed(task, reason, outputs=outputs)
+
         branch = before["branch"]
         head = before["head"]
-        tests_evidence = before.get("tests_evidence") or {}
-
-        tests_status = tests_evidence.get("status")
-        if tests_status != "current":
-            return _failed(task, f"tests_{tests_status or 'missing'}")
-        if tests_evidence.get("result") != "passed":
-            return _failed(task, f"tests_{tests_evidence.get('result', 'not_passed')}")
 
         try:
             main = self._main_resolver(self._repo_root)

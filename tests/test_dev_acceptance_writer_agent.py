@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from blender_agent.coordination.contracts import AgentExecutionContext, invoke_task_agent
+from blender_agent.development.acceptance_prerequisites import run_tests_execution_result
 from blender_agent.development.acceptance_observations import acceptance_observations
 from blender_agent.development.agents.acceptance_writer import RecordAcceptanceAgent
 from blender_agent.development.providers import standard_development_workflow_plan, workflow_task_from_plan
@@ -20,6 +21,13 @@ CRITERIA = ["Development task graph model", "Orchestrator-backed development age
 
 def acceptance_task() -> TaskSpec:
     return workflow_task_from_plan(standard_development_workflow_plan(BRANCH), "record_acceptance")
+
+
+def acceptance_context(run_id: str, *, head: str = HEAD, branch: str = BRANCH) -> AgentExecutionContext:
+    return AgentExecutionContext(
+        run_id,
+        completed={"run_tests": run_tests_execution_result(branch=branch, head=head)},
+    )
 
 
 def status_report(
@@ -104,10 +112,7 @@ def test_acceptance_writer_records_explicit_observations(tmp_path: Path, monkeyp
     result = asyncio.run(invoke_task_agent(
         agent,
         acceptance_task(),
-        AgentExecutionContext(
-            "dev-acc",
-            verification_feedback={"observed_criteria": criteria_record},
-        ),
+        acceptance_context("dev-acc", head=HEAD),
     ))
     assert result.status == "success"
     assert result.outputs["acceptance_commit"] == HEAD
@@ -126,7 +131,7 @@ def test_acceptance_writer_requires_explicit_observation_provider(tmp_path: Path
     result = asyncio.run(invoke_task_agent(
         agent,
         acceptance_task(),
-        AgentExecutionContext("r", verification_feedback={"observed_criteria": feedback["criteria"]}),
+        acceptance_context("r", head=HEAD),
     ))
     assert result.status == "failed"
     assert result.reason == "observation_provider_required"
@@ -151,7 +156,7 @@ def test_acceptance_writer_ignores_verification_feedback_without_provider(tmp_pa
     result = asyncio.run(invoke_task_agent(
         agent,
         acceptance_task(),
-        AgentExecutionContext("r", verification_feedback={"observed_criteria": observations()["criteria"]}),
+        acceptance_context("r", head=HEAD),
     ))
     assert result.status == "failed"
     assert result.reason == "observation_provider_required"
@@ -178,7 +183,7 @@ def test_acceptance_writer_rejects_stale_observation_commit(tmp_path: Path, monk
     result = asyncio.run(invoke_task_agent(
         agent,
         acceptance_task(),
-        AgentExecutionContext("r"),
+        acceptance_context("r", head=HEAD),
     ))
     assert result.status == "failed"
     assert result.reason == "observations_stale"
@@ -198,7 +203,7 @@ def test_acceptance_writer_rejects_stale_tests_evidence(tmp_path: Path):
     result = asyncio.run(invoke_task_agent(
         agent,
         acceptance_task(),
-        AgentExecutionContext("r"),
+        acceptance_context("r", head=HEAD),
     ))
     assert result.status == "failed"
     assert result.reason == "tests_stale"
@@ -218,7 +223,7 @@ def test_acceptance_writer_rejects_incomplete_observations(tmp_path: Path):
     result = asyncio.run(invoke_task_agent(
         agent,
         acceptance_task(),
-        AgentExecutionContext("r"),
+        acceptance_context("r", head=HEAD),
     ))
     assert result.status == "failed"
     assert result.reason == "acceptance_criteria_incomplete"
@@ -235,7 +240,7 @@ def test_acceptance_writer_rejects_failed_observations(tmp_path: Path):
     result = asyncio.run(invoke_task_agent(
         agent,
         acceptance_task(),
-        AgentExecutionContext("r"),
+        acceptance_context("r", head=HEAD),
     ))
     assert result.status == "failed"
     assert result.reason == "acceptance_verification_failed"
@@ -270,7 +275,20 @@ def test_acceptance_writer_rejects_stale_acceptance_after_write(tmp_path: Path, 
     result = asyncio.run(invoke_task_agent(
         agent,
         acceptance_task(),
-        AgentExecutionContext("r"),
+        acceptance_context("r", head=HEAD),
     ))
     assert result.status == "failed"
     assert result.reason == "acceptance_stale"
+
+
+def test_acceptance_writer_requires_verified_run_tests_stage(tmp_path: Path):
+    agent = RecordAcceptanceAgent(
+        tmp_path,
+        status_provider=lambda **kwargs: status_report(),
+        checklist_verifier=lambda *a, **k: checklist_info(),
+        main_resolver=lambda _root: MAIN,
+        observation_provider=lambda task, ctx: observations(),
+    )
+    result = asyncio.run(invoke_task_agent(agent, acceptance_task(), AgentExecutionContext("r")))
+    assert result.status == "failed"
+    assert result.reason == "prior_stage_missing"
