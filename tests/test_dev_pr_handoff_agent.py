@@ -121,3 +121,85 @@ def test_pr_handoff_requires_orchestrator_finish_dependency(tmp_path: Path):
     result = asyncio.run(invoke_task_agent(agent, handoff_task(), AgentExecutionContext("handoff-missing")))
     assert result.status == "failed"
     assert result.reason == "prior_stage_missing"
+
+
+def test_regression_handoff_uses_online_inspection(tmp_path: Path):
+    calls: list[bool] = []
+
+    def tracking_provider(**kwargs):
+        calls.append(kwargs.get("online", False))
+        return status_report()
+
+    agent = PrHandoffAgent(tmp_path, status_provider=tracking_provider)
+    asyncio.run(invoke_task_agent(agent, handoff_task(), handoff_context("handoff-online")))
+    assert calls == [True]
+
+
+def test_regression_handoff_rejects_pr_not_verified_by_finish(tmp_path: Path):
+    agent = PrHandoffAgent(
+        tmp_path,
+        status_provider=lambda **kwargs: status_report(
+            pr={
+                "status": "open",
+                "number": 99,
+                "matches_head": True,
+                "base": "main",
+                "draft": False,
+                "review": None,
+                "commit": HEAD,
+                "url": "https://example.test/pr/99",
+            }
+        ),
+    )
+    result = asyncio.run(invoke_task_agent(agent, handoff_task(), handoff_context("handoff-wrong-pr")))
+    assert result.status == "failed"
+    assert result.reason == "finish_pr_mismatch"
+
+
+def test_regression_handoff_rejects_not_checked_pr_without_online_open_pr(tmp_path: Path):
+    agent = PrHandoffAgent(
+        tmp_path,
+        status_provider=lambda **kwargs: status_report(pr={"status": "not_checked"}),
+    )
+    result = asyncio.run(invoke_task_agent(agent, handoff_task(), handoff_context("handoff-not-checked")))
+    assert result.status == "failed"
+    assert result.reason == "matching_open_pr_required"
+
+
+def test_regression_handoff_fails_when_blockers_present(tmp_path: Path):
+    agent = PrHandoffAgent(
+        tmp_path,
+        status_provider=lambda **kwargs: status_report(
+            issues=["acceptance_stale"],
+            evidence={
+                "tests": {"status": "current", "commit": HEAD, "result": "passed"},
+                "acceptance": {"status": "stale", "commit": "b" * 40, "result": "passed"},
+            },
+        ),
+    )
+    result = asyncio.run(invoke_task_agent(agent, handoff_task(), handoff_context("handoff-blocked")))
+    assert result.status == "failed"
+    assert result.reason == "handoff_blockers_present"
+    assert "acceptance_stale" in result.outputs["blockers"]
+
+
+def test_regression_handoff_ignores_missing_pr_evidence_for_non_modelling(tmp_path: Path):
+    checklist_dir = tmp_path / "docs" / "acceptance"
+    checklist_dir.mkdir(parents=True)
+    (checklist_dir / f"{BRANCH}.json").write_text(
+        '{"modelling_experiment": false, "criteria": ["c1"]}\n',
+        encoding="utf-8",
+    )
+    agent = PrHandoffAgent(
+        tmp_path,
+        status_provider=lambda **kwargs: status_report(
+            evidence={
+                "tests": {"status": "current", "commit": HEAD, "result": "passed"},
+                "acceptance": {"status": "current", "commit": HEAD, "result": "passed"},
+                "pr_evidence": {"status": "missing"},
+            },
+        ),
+    )
+    result = asyncio.run(invoke_task_agent(agent, handoff_task(), handoff_context("handoff-no-pr-evidence")))
+    assert result.status == "success"
+    assert result.outputs["blockers"] == []

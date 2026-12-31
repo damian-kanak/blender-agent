@@ -1,6 +1,7 @@
 """Read-only PR handoff TaskAgent using the Development Orchestrator inspector."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any, Callable
 
@@ -31,7 +32,7 @@ class PrHandoffAgent:
     ):
         self._repo_root = repo_root
         self._status_provider = status_provider or (
-            lambda **kwargs: fetch_development_status(repo_root, online=False)
+            lambda **kwargs: fetch_development_status(repo_root, online=kwargs.get("online", True))
         )
 
     def supports(self, task: TaskSpec) -> bool:
@@ -62,7 +63,7 @@ class PrHandoffAgent:
         issues = list(snapshot.get("issues") or [])
 
         if require_open_pr:
-            pr_error = _validate_open_pr(pr, head=head, branch=branch)
+            pr_error = _validate_finish_pr(pr, finish_outputs=finish_outputs, head=head)
             if pr_error is not None:
                 reason, extra = pr_error
                 return _failed(task, reason, outputs=extra)
@@ -71,19 +72,26 @@ class PrHandoffAgent:
         if not isinstance(pr_url, str) or not pr_url.strip():
             return _failed(task, "pr_url_missing", outputs={"pr": pr})
 
-        if pr.get("commit") and pr["commit"] != head:
-            return _failed(
-                task,
-                "pr_commit_mismatch",
-                outputs={"head": head, "pr_commit": pr.get("commit")},
-            )
-
+        require_pr_evidence = _requires_modelling_pr_evidence(self._repo_root, branch)
         blockers = _collect_blockers(
             issues=issues,
             pr=pr,
             evidence=snapshot.get("evidence") or {},
             finish_blockers=finish_outputs.get("blockers") or [],
+            require_pr_evidence=require_pr_evidence,
         )
+        if blockers:
+            return _failed(
+                task,
+                "handoff_blockers_present",
+                outputs={
+                    "blockers": blockers,
+                    "pr_url": pr_url.strip(),
+                    "tested_sha": head,
+                    "approval_status": _approval_status(finish_outputs, pr),
+                },
+            )
+
         approval_status = _approval_status(finish_outputs, pr)
 
         return AgentExecutionResult(
@@ -107,27 +115,49 @@ class PrHandoffAgent:
         )
 
 
-def _validate_open_pr(
+def _validate_finish_pr(
     pr: dict[str, Any],
     *,
+    finish_outputs: dict[str, Any],
     head: str,
-    branch: str,
 ) -> tuple[str, dict[str, Any]] | None:
+    expected_number = finish_outputs.get("pr_number")
     status = pr.get("status")
-    if status in {"none", "detached"}:
+    if status in {"none", "detached", "not_checked", "unavailable"}:
         return "matching_open_pr_required", {"pr_status": status}
-    if status not in {"open", "not_checked"}:
+    if status != "open":
         return "open_pr_required", {"pr_status": status}
-    if status == "open":
-        if pr.get("matches_head") is False:
-            return "pr_head_mismatch", {"head": head, "pr_commit": pr.get("commit")}
-        if pr.get("draft"):
-            return "open_pr_required", {"draft": True}
-        if pr.get("base") not in (None, "main"):
-            return "open_pr_required", {"base": pr.get("base")}
-        if isinstance(pr.get("commit"), str) and pr["commit"] != head:
-            return "pr_commit_mismatch", {"head": head, "pr_commit": pr.get("commit")}
+    if not isinstance(expected_number, int):
+        return "orchestrator_finish_not_verified", {"pr_number": expected_number}
+    if pr.get("number") != expected_number:
+        return "finish_pr_mismatch", {
+            "expected_pr_number": expected_number,
+            "actual_pr_number": pr.get("number"),
+        }
+    if pr.get("matches_head") is False:
+        return "pr_head_mismatch", {"head": head, "pr_commit": pr.get("commit")}
+    if pr.get("draft"):
+        return "open_pr_required", {"draft": True}
+    if pr.get("base") not in (None, "main"):
+        return "open_pr_required", {"base": pr.get("base")}
+    if isinstance(pr.get("commit"), str) and pr["commit"] != head:
+        return "pr_commit_mismatch", {"head": head, "pr_commit": pr.get("commit")}
     return None
+
+
+def _requires_modelling_pr_evidence(repo_root: Path, branch: str) -> bool:
+    path = repo_root / f"docs/acceptance/{branch}.json"
+    checklist: dict[str, Any] = {}
+    if path.is_file():
+        try:
+            checklist = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            checklist = {}
+    if checklist.get("modelling_experiment") is False:
+        return False
+    if checklist.get("modelling_experiment") is True:
+        return True
+    return branch.startswith("experiment-")
 
 
 def _approval_status(finish_outputs: dict[str, Any], pr: dict[str, Any]) -> dict[str, Any]:
@@ -146,6 +176,7 @@ def _collect_blockers(
     pr: dict[str, Any],
     evidence: dict[str, Any],
     finish_blockers: list[Any],
+    require_pr_evidence: bool,
 ) -> list[str]:
     blockers = [str(item) for item in finish_blockers if item]
     for issue in issues:
@@ -153,9 +184,10 @@ def _collect_blockers(
             blockers.append(issue)
     if pr.get("review") == "CHANGES_REQUESTED":
         blockers.append("changes_requested")
-    if pr.get("status") == "unavailable":
-        blockers.append("pr_unavailable")
-    for kind in ("tests", "acceptance", "pr_evidence"):
+    evidence_kinds = ["tests", "acceptance"]
+    if require_pr_evidence:
+        evidence_kinds.append("pr_evidence")
+    for kind in evidence_kinds:
         record = evidence.get(kind) or {}
         status = record.get("status")
         if status not in (None, "current"):
@@ -169,7 +201,7 @@ def _snapshot_inspector(
     status_provider: StatusProvider,
 ) -> tuple[dict[str, Any] | None, str | None]:
     try:
-        report = status_provider(online=False)
+        report = status_provider(online=True)
     except RuntimeError:
         return None, "development_status_failed"
     if report.get("status") != "ok":
