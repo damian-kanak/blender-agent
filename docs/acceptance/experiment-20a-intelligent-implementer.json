@@ -1,0 +1,10 @@
+{
+  "modelling_experiment": false,
+  "criteria": [
+    "Bounded, explicitly selected source context",
+    "Model-agnostic patch generation",
+    "Existing patch validation and budget enforcement",
+    "Offline integration tests",
+    "One explicitly approved live implementation demonstration"
+  ]
+}
