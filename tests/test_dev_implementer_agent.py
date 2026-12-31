@@ -1,4 +1,4 @@
-"""Implementer TaskAgent (Experiment 19C stage C4.1)."""
+"""Implementer TaskAgent (Experiment 19C stage C4.1a)."""
 import asyncio
 import os
 import subprocess
@@ -174,6 +174,62 @@ def test_inspect_rejects_parent_directory_escape():
     )
     with pytest.raises(DevelopmentError, match="unsafe_patch_path"):
         inspect_unified_diff(patch)
+
+
+def test_git_stats_reject_prefix_stripped_path_outside_scope(git_repo: Path):
+    (git_repo / "app.py").write_text("print('root')\n", encoding="utf-8")
+    git(git_repo, "add", "app.py")
+    git(git_repo, "commit", "-m", "root file")
+    original_root = (git_repo / "app.py").read_text(encoding="utf-8")
+    original_src = (git_repo / "src" / "app.py").read_text(encoding="utf-8")
+    patch = (
+        "--- src/app.py\n"
+        "+++ src/app.py\n"
+        "@@ -1 +1 @@\n"
+        "-print('hello')\n"
+        "+print('world')\n"
+    )
+    inspection = inspect_unified_diff(patch, repo_root=git_repo)
+    assert inspection.files == ("app.py",)
+    agent = ImplementerAgent(
+        git_repo,
+        status_provider=lambda **kwargs: status_report(head=git(git_repo, "rev-parse", "HEAD")),
+        patch_provider=lambda task, context: patch,
+    )
+    result = asyncio.run(invoke_task_agent(agent, implement_task(), AgentExecutionContext("r")))
+    assert result.status == "failed"
+    assert result.reason == "path_outside_scope"
+    assert (git_repo / "app.py").read_text(encoding="utf-8") == original_root
+    assert (git_repo / "src" / "app.py").read_text(encoding="utf-8") == original_src
+    assert git(git_repo, "status", "--porcelain") == ""
+
+
+def test_git_stats_ignore_header_like_hunk_content(git_repo: Path):
+    patch = (
+        "diff --git a/src/app.py b/src/app.py\n"
+        "--- a/src/app.py\n"
+        "+++ b/src/app.py\n"
+        "@@ -1 +1,4 @@\n"
+        " print('hello')\n"
+        "+diff --git a/README.md b/README.md\n"
+        "+--- a/README.md\n"
+        "++++ b/README.md\n"
+    )
+    inspection = inspect_unified_diff(patch, repo_root=git_repo)
+    assert inspection.files == ("src/app.py",)
+    assert inspection.insertions == 3
+    assert inspection.deletions == 0
+    assert inspection.loc_delta == 3
+    agent = ImplementerAgent(
+        git_repo,
+        status_provider=lambda **kwargs: status_report(head=git(git_repo, "rev-parse", "HEAD")),
+        patch_provider=lambda task, context: patch,
+    )
+    result = asyncio.run(invoke_task_agent(agent, implement_task(), AgentExecutionContext("r")))
+    assert result.status == "success"
+    assert result.outputs["files_touched"] == ["src/app.py"]
+    assert result.outputs["diff_stat"]["loc_delta"] == 3
+    assert (git_repo / "README.md").read_text(encoding="utf-8") == "readme\n"
 
 
 def test_validate_rejects_git_internal_path(git_repo: Path):

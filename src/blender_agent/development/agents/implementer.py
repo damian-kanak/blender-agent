@@ -6,7 +6,7 @@ from typing import Any, Callable
 
 from blender_agent.coordination.contracts import AgentExecutionContext, AgentExecutionResult
 from blender_agent.development.orchestrator_client import fetch_development_status
-from blender_agent.development.patch import apply_predefined_patch
+from blender_agent.development.patch import apply_predefined_patch, checklist_path_for_branch
 from blender_agent.development.specifications import DevelopmentError, validate_development_task
 from blender_agent.planning.task_graph import TaskSpec
 
@@ -60,6 +60,7 @@ class ImplementerAgent:
                 patch_text,
                 allowed_paths=allowed_paths,
                 max_loc_delta=max_loc_delta,
+                protected_paths=[checklist_path_for_branch(before["branch"])],
             )
         except DevelopmentError as error:
             return _failed(task, str(error))

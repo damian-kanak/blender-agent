@@ -1,7 +1,8 @@
-"""Git integration tests for predefined patch application (stage C4.1)."""
+"""Git integration tests for predefined patch application (stage C4.1a)."""
 import asyncio
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -175,6 +176,44 @@ def test_dirty_worktree_blocks_implementer(dev_repo):
     assert (dev_repo / "src" / "app.py").read_text(encoding="utf-8") == "print('dirty')\n"
 
 
+def test_checklist_modification_is_rejected_before_mutation(dev_repo):
+    branch = "experiment-19c-implementer"
+    checklist = dev_repo / f"docs/acceptance/{branch}.json"
+    original = checklist.read_text(encoding="utf-8")
+    patch = (
+        f"diff --git a/docs/acceptance/{branch}.json b/docs/acceptance/{branch}.json\n"
+        f"--- a/docs/acceptance/{branch}.json\n"
+        f"+++ b/docs/acceptance/{branch}.json\n"
+        "@@ -1 +1 @@\n"
+        '-{"criteria":["patch ok"]}\n'
+        '+{"criteria":["changed"]}\n'
+    )
+    agent = ImplementerAgent(
+        dev_repo,
+        patch_provider=lambda task, context: patch,
+    )
+    task = implement_task()
+    task = TaskSpec(
+        task_id=task.task_id,
+        kind=task.kind,
+        component=task.component,
+        instruction=task.instruction,
+        dependencies=task.dependencies,
+        specification={"allowed_paths": ["src/", "docs/"], "max_loc_delta": 20},
+        verification_criteria=task.verification_criteria,
+    )
+    result = asyncio.run(invoke_task_agent(
+        agent,
+        task,
+        AgentExecutionContext("integration"),
+    ))
+    assert result.status == "failed"
+    assert result.reason == "protected_checklist_path"
+    assert checklist.read_text(encoding="utf-8") == original
+    assert git(dev_repo, "status", "--porcelain") == ""
+    assert git(dev_repo, "rev-parse", "HEAD")
+
+
 def test_non_applying_patch_leaves_worktree_clean(dev_repo):
     patch = (
         "diff --git a/src/app.py b/src/app.py\n"
@@ -193,3 +232,17 @@ def test_non_applying_patch_leaves_worktree_clean(dev_repo):
         )
     assert (dev_repo / "src" / "app.py").read_text(encoding="utf-8") == "print('hello')\n"
     assert git(dev_repo, "status", "--porcelain") == ""
+
+
+def test_standalone_smoke_demo_uses_disposable_repository():
+    smoke = Path(__file__).resolve().parents[1] / "examples" / "implementer_patch_smoke.py"
+    completed = subprocess.run(
+        [sys.executable, str(smoke)],
+        cwd=Path(__file__).resolve().parents[1],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert '"status":"ok"' in completed.stdout
+    assert '"committed":false' in completed.stdout
