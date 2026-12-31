@@ -7,7 +7,7 @@ import pytest
 from blender_agent.coordination.contracts import AgentExecutionContext, invoke_task_agent
 from blender_agent.development.acceptance_observations import acceptance_observations
 from blender_agent.development.agents.acceptance_writer import RecordAcceptanceAgent
-from blender_agent.development.providers import standard_development_workflow_plan
+from blender_agent.development.providers import standard_development_workflow_plan, workflow_task_from_plan
 from blender_agent.planning.task_graph import TaskSpec
 
 BRANCH = "experiment-19c-development-coordination"
@@ -19,7 +19,7 @@ CRITERIA = ["Development task graph model", "Orchestrator-backed development age
 
 
 def acceptance_task() -> TaskSpec:
-    return standard_development_workflow_plan(BRANCH)[5]
+    return workflow_task_from_plan(standard_development_workflow_plan(BRANCH), "record_acceptance")
 
 
 def status_report(

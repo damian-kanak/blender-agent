@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from blender_agent.coordination.contracts import AgentExecutionContext, AgentExecutionResult
+from blender_agent.development.commit_bindings import resolve_commit_specification
 from blender_agent.development.fingerprints import (
     fingerprint_worktree_files,
     fingerprints_match,
@@ -30,10 +31,14 @@ class CommitAgent:
 
     async def execute(self, task: TaskSpec, context: AgentExecutionContext) -> AgentExecutionResult:
         validate_development_task(task)
-        expected_head = task.specification["expected_head"]
-        expected_files = [_normalize_repo_path(path) for path in task.specification["expected_files"]]
-        commit_message = task.specification["commit_message"]
-        implementer_task_id = task.specification["implementer_task_id"]
+        resolved, resolve_reason, resolve_outputs = resolve_commit_specification(task, context)
+        if resolve_reason is not None:
+            return _failed(task, resolve_reason, outputs=resolve_outputs)
+        assert resolved is not None
+        expected_head = resolved.expected_head
+        expected_files = list(resolved.expected_files)
+        commit_message = resolved.commit_message
+        implementer_task_id = resolved.implementer_task_id
 
         evidence, evidence_reason = _implementer_evidence(
             context,
@@ -153,7 +158,7 @@ def _implementer_evidence(
 ) -> tuple[dict[str, Any], str | None]:
     result = context.completed.get(implementer_task_id)
     if result is None:
-        return {}, "implementer_evidence_required"
+        return {}, "commit_dependency_missing"
     if result.status != "success" or result.agent_id != _IMPLEMENTER_AGENT_ID:
         return {
             "implementer_status": result.status,

@@ -10,7 +10,11 @@ from blender_agent.coordination.contracts import AgentExecutionContext, invoke_t
 from blender_agent.development.agents.implementer import ImplementerAgent
 from blender_agent.development.fingerprints import fingerprint_worktree_files
 from blender_agent.development.patch import inspect_unified_diff, validate_patch_against_scope
-from blender_agent.development.providers import standard_development_workflow_plan
+from blender_agent.development.providers import (
+    IMPLEMENTER_TASK_ID,
+    standard_development_workflow_plan,
+    workflow_task_from_plan,
+)
 from blender_agent.development.specifications import DevelopmentError
 from blender_agent.planning.task_graph import TaskSpec
 
@@ -41,7 +45,7 @@ def git_repo(tmp_path, monkeypatch):
 
 
 def implement_task(*, allowed_paths=None, max_loc_delta=20) -> TaskSpec:
-    base = standard_development_workflow_plan(BRANCH)[2]
+    base = workflow_task_from_plan(standard_development_workflow_plan(BRANCH), IMPLEMENTER_TASK_ID)
     return TaskSpec(
         task_id=base.task_id,
         kind=base.kind,

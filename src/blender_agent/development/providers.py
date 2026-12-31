@@ -5,6 +5,8 @@ from typing import Protocol
 
 from blender_agent.planning.task_graph import TaskSpec
 
+from blender_agent.development.specifications import DevelopmentError
+
 STANDARD_DEV_PLAN_ID = "standard-development-workflow"
 IMPLEMENTER_TASK_ID = "implement_change"
 COMMIT_TASK_ID = "commit_change"
@@ -105,6 +107,13 @@ def standard_development_workflow_plan(branch: str) -> list[TaskSpec]:
             verification_criteria=("handoff_complete",),
         ),
     ]
+
+
+def workflow_task_from_plan(plan: list[TaskSpec], task_id: str) -> TaskSpec:
+    for task in plan:
+        if task.task_id == task_id:
+            return task
+    raise DevelopmentError(f"workflow_task_missing:{task_id}")
 
 
 class SimulatedDevelopmentProvider:

@@ -10,13 +10,14 @@ from blender_agent.coordination.contracts import AgentExecutionContext, invoke_t
 from blender_agent.development.agents.commit import CommitAgent
 from blender_agent.development.agents.implementer import ImplementerAgent
 from blender_agent.development.fingerprints import fingerprint_worktree_files
-from blender_agent.development.providers import standard_development_workflow_plan
+from blender_agent.development.providers import (
+    IMPLEMENTER_TASK_ID,
+    standard_development_workflow_plan,
+    workflow_task_from_plan,
+)
 from blender_agent.planning.task_graph import TaskSpec
 
 BRANCH = "experiment-19c-development-coordination"
-IMPLEMENTER_TASK_ID = "implement_change"
-
-
 def git(root, *args):
     return subprocess.check_output(["git", *args], cwd=root, text=True).strip()
 
@@ -40,7 +41,7 @@ def git_repo(tmp_path, monkeypatch):
 
 
 def implement_task() -> TaskSpec:
-    base = standard_development_workflow_plan(BRANCH)[2]
+    base = workflow_task_from_plan(standard_development_workflow_plan(BRANCH), IMPLEMENTER_TASK_ID)
     return TaskSpec(
         task_id=base.task_id,
         kind=base.kind,

@@ -8,7 +8,7 @@ import pytest
 
 from blender_agent.coordination.contracts import AgentExecutionContext, invoke_task_agent
 from blender_agent.development.agents.test_runner import RunTestsAgent
-from blender_agent.development.providers import standard_development_workflow_plan
+from blender_agent.development.providers import standard_development_workflow_plan, workflow_task_from_plan
 
 TOOLS = Path(__file__).resolve().parents[1] / "tools"
 
@@ -47,7 +47,7 @@ def dev_repo(tmp_path, monkeypatch):
 
 def test_runner_runs_orchestrator_test_and_records_current_evidence(dev_repo):
     branch = "experiment-19c-test-runner"
-    task = standard_development_workflow_plan(branch)[4]
+    task = workflow_task_from_plan(standard_development_workflow_plan(branch), "run_tests")
     head_before = git(dev_repo, "rev-parse", "HEAD")
 
     agent = RunTestsAgent(dev_repo)

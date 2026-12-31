@@ -11,7 +11,7 @@ import pytest
 from blender_agent.coordination.contracts import AgentExecutionContext, invoke_task_agent
 from blender_agent.development.acceptance_observations import acceptance_observations
 from blender_agent.development.agents.acceptance_writer import RecordAcceptanceAgent
-from blender_agent.development.providers import standard_development_workflow_plan
+from blender_agent.development.providers import standard_development_workflow_plan, workflow_task_from_plan
 
 TOOLS = Path(__file__).resolve().parents[1] / "tools"
 CLI = TOOLS / "development.py"
@@ -67,7 +67,7 @@ def test_acceptance_writer_creates_current_evidence_in_git_repo(dev_repo):
     test_report = invoke_test(repo)
     assert test_report["status"] == "ok"
     head = git(repo, "rev-parse", "HEAD")
-    task = standard_development_workflow_plan(branch)[5]
+    task = workflow_task_from_plan(standard_development_workflow_plan(branch), "record_acceptance")
     observed = {name: True for name in criteria}
     agent = RecordAcceptanceAgent(
         repo,
@@ -93,7 +93,7 @@ def test_stale_observations_do_not_write_passing_acceptance_evidence(dev_repo):
     assert test_report["status"] == "ok"
     head = git(repo, "rev-parse", "HEAD")
     stale = git(repo, "rev-parse", "HEAD~1")
-    task = standard_development_workflow_plan(branch)[5]
+    task = workflow_task_from_plan(standard_development_workflow_plan(branch), "record_acceptance")
     observed = {name: True for name in criteria}
     agent = RecordAcceptanceAgent(
         repo,

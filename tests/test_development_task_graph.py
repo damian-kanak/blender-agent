@@ -15,6 +15,7 @@ from blender_agent.development.providers import (
     COMMIT_HEAD_BINDING,
     COMMIT_TASK_ID,
     IMPLEMENTER_TASK_ID,
+    workflow_task_from_plan,
 )
 from blender_agent.planning.task_graph import PlanningError, TaskSpec, validate_task_graph
 
@@ -52,8 +53,9 @@ def test_simulated_provider_returns_standard_plan():
 
 def test_rejects_invalid_specification_field():
     tasks = list(standard_development_workflow_plan(BRANCH))
-    base = tasks[2]
-    tasks[2] = TaskSpec(
+    base = workflow_task_from_plan(tasks, IMPLEMENTER_TASK_ID)
+    index = next(i for i, task in enumerate(tasks) if task.task_id == IMPLEMENTER_TASK_ID)
+    tasks[index] = TaskSpec(
         task_id=base.task_id,
         kind=base.kind,
         component=base.component,
@@ -134,7 +136,7 @@ def test_circular_dependency_raises_planning_error():
 
 def test_rejects_non_test_command_on_tests_task():
     tasks = list(standard_development_workflow_plan(BRANCH))
-    base = tasks[4]
+    base = workflow_task_from_plan(tasks, "run_tests")
     tasks[3] = TaskSpec(
         task_id=base.task_id,
         kind=base.kind,
@@ -150,7 +152,7 @@ def test_rejects_non_test_command_on_tests_task():
 
 def test_rejects_non_finish_command_on_finish_task():
     tasks = list(standard_development_workflow_plan(BRANCH))
-    base = tasks[6]
+    base = workflow_task_from_plan(tasks, "orchestrator_finish")
     tasks[5] = TaskSpec(
         task_id=base.task_id,
         kind=base.kind,
@@ -210,8 +212,9 @@ def test_rejects_missing_commit_stage():
 
 def test_rejects_bypassed_test_stage():
     tasks = list(standard_development_workflow_plan(BRANCH))
-    base = tasks[5]
-    tasks[5] = TaskSpec(
+    base = workflow_task_from_plan(tasks, "record_acceptance")
+    index = next(i for i, task in enumerate(tasks) if task.task_id == "record_acceptance")
+    tasks[index] = TaskSpec(
         task_id=base.task_id,
         kind=base.kind,
         component=base.component,

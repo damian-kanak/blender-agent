@@ -11,7 +11,11 @@ from blender_agent.coordination.contracts import AgentExecutionContext, invoke_t
 from blender_agent.development.agents.implementer import ImplementerAgent
 from blender_agent.development.fingerprints import fingerprint_worktree_files
 from blender_agent.development.patch import apply_predefined_patch
-from blender_agent.development.providers import standard_development_workflow_plan
+from blender_agent.development.providers import (
+    IMPLEMENTER_TASK_ID,
+    standard_development_workflow_plan,
+    workflow_task_from_plan,
+)
 from blender_agent.development.specifications import DevelopmentError
 from blender_agent.planning.task_graph import TaskSpec
 
@@ -54,7 +58,7 @@ def dev_repo(tmp_path, monkeypatch):
 
 
 def implement_task(branch: str = "experiment-19c-implementer") -> TaskSpec:
-    base = standard_development_workflow_plan(branch)[2]
+    base = workflow_task_from_plan(standard_development_workflow_plan(branch), IMPLEMENTER_TASK_ID)
     return TaskSpec(
         task_id=base.task_id,
         kind=base.kind,

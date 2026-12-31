@@ -4,7 +4,7 @@ from pathlib import Path
 
 from blender_agent.coordination.contracts import AgentExecutionContext, invoke_task_agent
 from blender_agent.development.agents.test_runner import RunTestsAgent
-from blender_agent.development.providers import standard_development_workflow_plan
+from blender_agent.development.providers import standard_development_workflow_plan, workflow_task_from_plan
 from blender_agent.planning.task_graph import TaskSpec
 
 BRANCH = "experiment-19c-development-coordination"
@@ -13,7 +13,7 @@ EVIDENCE_COMMIT = HEAD
 
 
 def run_tests_task() -> TaskSpec:
-    return standard_development_workflow_plan(BRANCH)[4]
+    return workflow_task_from_plan(standard_development_workflow_plan(BRANCH), "run_tests")
 
 
 def status_report(

@@ -237,7 +237,7 @@ def test_commit_agent_requires_verified_implementer_evidence(git_repo: Path):
         AgentExecutionContext("dev-commit"),
     ))
     assert result.status == "failed"
-    assert result.reason == "implementer_evidence_required"
+    assert result.reason == "commit_dependency_missing"
     assert git(git_repo, "rev-parse", "HEAD") == previous
 
 
@@ -251,7 +251,7 @@ def test_commit_agent_rejects_unverified_implementer_result(git_repo: Path):
         commit_context(implementer_result(head=previous, changes_within_scope=False)),
     ))
     assert result.status == "failed"
-    assert result.reason == "implementer_not_verified"
+    assert result.reason == "commit_dependency_invalid"
     assert git(git_repo, "rev-parse", "HEAD") == previous
 
 
