@@ -14,6 +14,10 @@ from blender_agent.coordination.wheel_agents import (
     build_wheel_simulation_agents,
     run_coordinated_wheel_simulation,
 )
+from blender_agent.coordination.wheel_blender import (
+    LiveWheelExecutionError,
+    run_coordinated_wheel_assembly,
+)
 from blender_agent.coordination.checkpoints import atomic_write_json, load_checkpoint
 from blender_agent.coordination.verification import TaskResultVerifier, VerificationVerdict
 
@@ -36,4 +40,6 @@ __all__ = [
     "WheelSimulationState",
     "build_wheel_simulation_agents",
     "run_coordinated_wheel_simulation",
+    "LiveWheelExecutionError",
+    "run_coordinated_wheel_assembly",
 ]

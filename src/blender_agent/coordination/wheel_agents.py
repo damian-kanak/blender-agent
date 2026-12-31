@@ -9,6 +9,7 @@ from blender_agent.agents import hierarchical_planning
 from blender_agent.coordination.contracts import AgentExecutionContext, AgentExecutionResult
 from blender_agent.coordination.coordinator import run_coordinated_tasks
 from blender_agent.planning.providers import MOTORCYCLE_FRONT_WHEEL, motorcycle_front_wheel_plan
+from blender_agent.planning.specifications import validate_planned_specifications
 from blender_agent.planning.task_graph import TaskSpec
 
 
@@ -41,6 +42,7 @@ class WheelComponentModellingAgent:
         return task.kind == "component" and task.component in ("tyre", "rim", "hub")
 
     async def execute(self, task: TaskSpec, context: AgentExecutionContext) -> AgentExecutionResult:
+        validate_planned_specifications([task])
         outcome = await hierarchical_planning.run_component_task(
             self._state.run_dir,
             task,
@@ -67,6 +69,7 @@ class WheelAssemblyVerificationAgent:
         return task.kind == "verification" and task.component == "assembly"
 
     async def execute(self, task: TaskSpec, context: AgentExecutionContext) -> AgentExecutionResult:
+        validate_planned_specifications([task])
         outcome = await hierarchical_planning.run_assembly_verification(
             self._state.run_dir,
             self._state.parts,
@@ -95,6 +98,7 @@ class WheelBrakeDiscModellingAgent:
         return task.kind == "component" and task.component == "brake_discs"
 
     async def execute(self, task: TaskSpec, context: AgentExecutionContext) -> AgentExecutionResult:
+        validate_planned_specifications([task])
         outcome = await hierarchical_planning.run_brake_discs(
             self._state.run_dir,
             task,
@@ -164,6 +168,7 @@ async def run_coordinated_wheel_simulation(
     """Execute the motorcycle wheel plan through the coordinator in simulation mode."""
     run_dir.mkdir(parents=True, exist_ok=True)
     plan_tasks = list(tasks or motorcycle_front_wheel_plan(instruction))
+    validate_planned_specifications(plan_tasks)
     state = WheelSimulationState(run_dir=run_dir)
     report = await run_coordinated_tasks(
         run_id=run_id,
