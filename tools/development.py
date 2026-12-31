@@ -109,19 +109,37 @@ def start(root, state, target):
             "next": "Commit only the acceptance checklist before implementation"}
 
 
-def save_tests(root, commit, result):
+def _prepare_evidence_file(root, relative_path):
     directory = root / "output" / "evidence"
-    path = directory / "tests.json"
+    path = root / relative_path
+    require(path == directory / path.name and path.parent == directory, "unsafe_evidence_path")
     require(not any(p.is_symlink() for p in (directory.parent, directory, path)),
             "unsafe_evidence_path")
-    require(not git(root, "ls-files", "--", "output/evidence/tests.json"), "tracked_evidence")
+    require(not git(root, "ls-files", "--", relative_path.replace("\\", "/")), "tracked_evidence")
     try:
-        git(root, "check-ignore", "--quiet", "--", "output/evidence/tests.json")
+        git(root, "check-ignore", "--quiet", "--", relative_path.replace("\\", "/"))
     except subprocess.CalledProcessError:
         raise Blocked("unignored_evidence") from None
     directory.mkdir(parents=True, exist_ok=True)
-    with NamedTemporaryFile("w", dir=directory, delete=False) as stream:
+    return path
+
+
+def save_tests(root, commit, result):
+    path = _prepare_evidence_file(root, "output/evidence/tests.json")
+    with NamedTemporaryFile("w", dir=path.parent, delete=False) as stream:
         json.dump({"commit": commit, "result": result}, stream, sort_keys=True)
+        stream.write("\n")
+    os.replace(stream.name, path)
+
+
+def save_acceptance(root, commit, criteria, result):
+    require(isinstance(criteria, dict) and criteria, "acceptance_criteria_incomplete")
+    require(all(type(key) is str and type(value) is bool for key, value in criteria.items()),
+            "acceptance_criteria_incomplete")
+    path = _prepare_evidence_file(root, "output/evidence/acceptance.json")
+    payload = {"commit": commit, "result": result, "criteria": criteria}
+    with NamedTemporaryFile("w", dir=path.parent, delete=False) as stream:
+        json.dump(payload, stream, sort_keys=True)
         stream.write("\n")
     os.replace(stream.name, path)
 
