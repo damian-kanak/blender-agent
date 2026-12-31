@@ -9,6 +9,11 @@ from blender_agent.coordination.contracts import (
 from blender_agent.coordination.coordinator import run_coordinated_tasks, select_task_agent
 from blender_agent.coordination.models import CoordinationRunReport, CoordinatedTaskOutcome
 from blender_agent.coordination.recovery import CheckpointRecoveryError, prepare_resume
+from blender_agent.coordination.wheel_agents import (
+    WheelSimulationState,
+    build_wheel_simulation_agents,
+    run_coordinated_wheel_simulation,
+)
 from blender_agent.coordination.checkpoints import atomic_write_json, load_checkpoint
 from blender_agent.coordination.verification import TaskResultVerifier, VerificationVerdict
 
@@ -28,4 +33,7 @@ __all__ = [
     "invoke_task_agent",
     "run_coordinated_tasks",
     "select_task_agent",
+    "WheelSimulationState",
+    "build_wheel_simulation_agents",
+    "run_coordinated_wheel_simulation",
 ]
