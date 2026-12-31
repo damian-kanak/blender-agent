@@ -53,6 +53,14 @@ def select_task_agent(agents: Sequence[TaskAgent], task: TaskSpec) -> TaskAgent:
     raise AgentContractError(f"no_agent_for_task:{task.task_id}")
 
 
+def finalize_run_status(report: CoordinationRunReport):
+    """Required tasks must all succeed; any failure or skip fails the run."""
+    if any(outcome.status != "success" for outcome in report.outcomes.values()):
+        report.status = "failed"
+    else:
+        report.status = "success"
+
+
 async def run_coordinated_tasks(
     *,
     run_id: str,
@@ -83,20 +91,34 @@ async def run_coordinated_tasks(
             )
             continue
 
-        agent = select_task_agent(agents, task)
-        context = dependency_context(run_id, task, completed)
-        result = await invoke_task_agent(agent, task, context)
+        try:
+            agent = select_task_agent(agents, task)
+            context = dependency_context(run_id, task, completed)
+            result = await invoke_task_agent(agent, task, context)
+        except AgentContractError as error:
+            report.outcomes[task.task_id] = CoordinatedTaskOutcome(
+                task_id=task.task_id,
+                status="failed",
+                reason=str(error),
+            )
+            continue
+        except Exception as error:
+            report.outcomes[task.task_id] = CoordinatedTaskOutcome(
+                task_id=task.task_id,
+                status="failed",
+                reason=error.__class__.__name__,
+            )
+            continue
+
         stored = isolate_execution_result(result)
-        status = stored.status
         report.outcomes[task.task_id] = CoordinatedTaskOutcome(
             task_id=task.task_id,
-            status=status,
+            status=stored.status,
             reason=stored.reason,
             result=stored,
         )
-        if status == "success":
+        if stored.status == "success":
             completed[task.task_id] = stored
-        elif status == "failed":
-            report.status = "failed"
 
+    finalize_run_status(report)
     return report
