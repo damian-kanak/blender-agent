@@ -1,6 +1,7 @@
 """Development TaskAgent implementations."""
 from blender_agent.development.agents.acceptance_writer import RecordAcceptanceAgent
 from blender_agent.development.agents.branch_setup import BranchSetupAgent
+from blender_agent.development.agents.implementer import ImplementerAgent
 from blender_agent.development.agents.test_runner import RunTestsAgent
 
-__all__ = ["BranchSetupAgent", "RecordAcceptanceAgent", "RunTestsAgent"]
+__all__ = ["BranchSetupAgent", "ImplementerAgent", "RecordAcceptanceAgent", "RunTestsAgent"]
