@@ -1,0 +1,11 @@
+{
+  "modelling_experiment": false,
+  "criteria": [
+    "Reusable agent contracts",
+    "Dependency-driven task coordination",
+    "Selective context transfer",
+    "Independent verification and bounded retries",
+    "Persistent execution state",
+    "Real Blender integration"
+  ]
+}

@@ -1,0 +1,5 @@
+Blender targeted captures from output/multimodal/b47b7ed2a7394d4ca56b89ca15fd5248
+(uv run python examples/coordinated_wheel_demo.py --blender --yes).
+Tyre and assembly sheets are captured at task boundaries (before later meshes)
+so assembly does not duplicate the tyre-only outer envelope.
+Coordinator report: coordination_report.json in the same run directory.
