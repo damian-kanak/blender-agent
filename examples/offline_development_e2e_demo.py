@@ -111,7 +111,7 @@ def install_simulated_gh(bin_dir: Path) -> None:
 
 def sync_origin_branch(repo_root: Path) -> None:
     branch = git(repo_root, "branch", "--show-current")
-    git(repo_root, "push", "-u", "origin", f"refs/heads/{branch}:refs/heads/{branch}")
+    git(repo_root, "push", "-q", "-u", "origin", f"refs/heads/{branch}:refs/heads/{branch}")
 
 
 def finish_with_synced_remote(repo_root: Path) -> dict[str, Any]:
