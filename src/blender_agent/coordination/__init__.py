@@ -12,6 +12,7 @@ from blender_agent.coordination.coordinator import (
     run_coordinated_tasks,
     select_task_agent,
 )
+from blender_agent.coordination.checkpoints import atomic_write_json, load_checkpoint
 from blender_agent.coordination.verification import TaskResultVerifier, VerificationVerdict
 
 __all__ = [
@@ -20,6 +21,8 @@ __all__ = [
     "AgentExecutionResult",
     "CoordinationRunReport",
     "CoordinatedTaskOutcome",
+    "atomic_write_json",
+    "load_checkpoint",
     "TaskAgent",
     "TaskResultVerifier",
     "VerificationVerdict",

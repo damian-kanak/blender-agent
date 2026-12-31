@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Sequence
 
 MAX_CORRECTIONS = 2
@@ -21,6 +22,7 @@ from blender_agent.coordination.contracts import (
     isolate_execution_result,
 )
 from blender_agent.planning.task_graph import TaskSpec, validate_task_graph
+from blender_agent.coordination.checkpoints import atomic_write_json
 
 
 @dataclass(frozen=True)
@@ -41,6 +43,74 @@ class CoordinatedTaskOutcome:
     result: AgentExecutionResult | None = None
     attempts: tuple[CoordinatedTaskAttempt, ...] = ()
     escalation_required: bool = False
+
+
+def _result_payload(result: AgentExecutionResult | None) -> dict[str, Any] | None:
+    if result is None:
+        return None
+    return {
+        "task_id": result.task_id,
+        "status": result.status,
+        "agent_id": result.agent_id,
+        "reason": result.reason,
+        "outputs": result.outputs,
+    }
+
+
+def _attempt_payload(attempt: CoordinatedTaskAttempt) -> dict[str, Any]:
+    return {
+        "index": attempt.index,
+        "coordinated_status": attempt.coordinated_status,
+        "reason": attempt.reason,
+        "agent_result": _result_payload(attempt.agent_result),
+        "verification_feedback": attempt.verification_feedback,
+    }
+
+
+def _outcome_payload(outcome: CoordinatedTaskOutcome) -> dict[str, Any]:
+    return {
+        "task_id": outcome.task_id,
+        "status": outcome.status,
+        "reason": outcome.reason,
+        "blocked_by": list(outcome.blocked_by),
+        "result": _result_payload(outcome.result),
+        "attempts": [_attempt_payload(row) for row in outcome.attempts],
+        "escalation_required": outcome.escalation_required,
+    }
+
+
+def write_execution_checkpoint(
+    path: Path,
+    report: CoordinationRunReport,
+    *,
+    event: str,
+    completed: dict[str, AgentExecutionResult],
+    task_id: str | None = None,
+    attempt_index: int | None = None,
+    in_progress_attempts: tuple[CoordinatedTaskAttempt, ...] = (),
+):
+    outcomes = {key: _outcome_payload(value) for key, value in report.outcomes.items()}
+    if task_id is not None and in_progress_attempts:
+        existing = outcomes.get(task_id)
+        if existing is None:
+            outcomes[task_id] = _outcome_payload(CoordinatedTaskOutcome(
+                task_id=task_id,
+                status="in_progress",
+                attempts=in_progress_attempts,
+            ))
+        else:
+            existing = dict(existing)
+            existing["attempts"] = [_attempt_payload(row) for row in in_progress_attempts]
+            existing["status"] = "in_progress"
+            outcomes[task_id] = existing
+    atomic_write_json(path, {
+        "run_id": report.run_id,
+        "status": report.status,
+        "execution_order": list(report.execution_order),
+        "outcomes": outcomes,
+        "completed": {key: _result_payload(value) for key, value in completed.items()},
+        "event": {"kind": event, "task_id": task_id, "attempt_index": attempt_index},
+    })
 
 
 @dataclass
@@ -118,11 +188,22 @@ async def _run_task_attempts(
     completed: dict[str, AgentExecutionResult],
     agent: TaskAgent,
     verifier: TaskResultVerifier | None,
+    report: CoordinationRunReport,
+    checkpoint_path: Path | None = None,
 ) -> CoordinatedTaskOutcome:
     attempts: list[CoordinatedTaskAttempt] = []
     verification_feedback: dict[str, Any] | None = None
 
     for attempt_index in range(MAX_CORRECTIONS + 1):
+        if checkpoint_path is not None:
+            write_execution_checkpoint(
+                checkpoint_path, report,
+                event="before_attempt",
+                completed=completed,
+                task_id=task.task_id,
+                attempt_index=attempt_index,
+                in_progress_attempts=tuple(attempts),
+            )
         try:
             context = agent_context(run_id, task, completed, verification_feedback)
             result = await invoke_task_agent(agent, task, context)
@@ -130,22 +211,42 @@ async def _run_task_attempts(
             attempts.append(CoordinatedTaskAttempt(
                 attempt_index, "failed", str(error), None, verification_feedback,
             ))
-            return CoordinatedTaskOutcome(
+            outcome = CoordinatedTaskOutcome(
                 task_id=task.task_id,
                 status="failed",
                 reason=str(error),
                 attempts=tuple(attempts),
             )
+            if checkpoint_path is not None:
+                write_execution_checkpoint(
+                    checkpoint_path, report,
+                    event="after_attempt",
+                    completed=completed,
+                    task_id=task.task_id,
+                    attempt_index=attempt_index,
+                    in_progress_attempts=tuple(attempts),
+                )
+            return outcome
         except Exception as error:
             attempts.append(CoordinatedTaskAttempt(
                 attempt_index, "failed", error.__class__.__name__, None, verification_feedback,
             ))
-            return CoordinatedTaskOutcome(
+            outcome = CoordinatedTaskOutcome(
                 task_id=task.task_id,
                 status="failed",
                 reason=error.__class__.__name__,
                 attempts=tuple(attempts),
             )
+            if checkpoint_path is not None:
+                write_execution_checkpoint(
+                    checkpoint_path, report,
+                    event="after_attempt",
+                    completed=completed,
+                    task_id=task.task_id,
+                    attempt_index=attempt_index,
+                    in_progress_attempts=tuple(attempts),
+                )
+            return outcome
 
         stored = isolate_execution_result(result)
         coordinated_status = stored.status
@@ -163,6 +264,15 @@ async def _run_task_attempts(
             stored,
             verification_feedback,
         ))
+        if checkpoint_path is not None:
+            write_execution_checkpoint(
+                checkpoint_path, report,
+                event="after_attempt",
+                completed=completed,
+                task_id=task.task_id,
+                attempt_index=attempt_index,
+                in_progress_attempts=tuple(attempts),
+            )
 
         if coordinated_status == "success":
             return CoordinatedTaskOutcome(
@@ -224,6 +334,7 @@ async def run_coordinated_tasks(
     tasks: list[TaskSpec],
     agents: Sequence[TaskAgent],
     verifier: TaskResultVerifier | None = None,
+    checkpoint_dir: Path | None = None,
 ) -> CoordinationRunReport:
     """Execute tasks in graph order, recording outcomes and skipping blocked dependants."""
     ordered = validate_task_graph(tasks)
@@ -233,6 +344,13 @@ async def run_coordinated_tasks(
         execution_order=[task.task_id for task in ordered],
     )
     completed: dict[str, AgentExecutionResult] = {}
+    checkpoint_path = None
+    if checkpoint_dir is not None:
+        checkpoint_dir.mkdir(parents=True, exist_ok=True)
+        checkpoint_path = checkpoint_dir / "checkpoint.json"
+        write_execution_checkpoint(
+            checkpoint_path, report, event="run_started", completed=completed,
+        )
 
     for task in ordered:
         blocked = tuple(
@@ -247,6 +365,13 @@ async def run_coordinated_tasks(
                 reason="prerequisite_failed",
                 blocked_by=blocked,
             )
+            if checkpoint_path is not None:
+                write_execution_checkpoint(
+                    checkpoint_path, report,
+                    event="task_skipped",
+                    completed=completed,
+                    task_id=task.task_id,
+                )
             continue
 
         try:
@@ -257,14 +382,38 @@ async def run_coordinated_tasks(
                 status="failed",
                 reason=str(error),
             )
+            if checkpoint_path is not None:
+                write_execution_checkpoint(
+                    checkpoint_path, report,
+                    event="task_failed",
+                    completed=completed,
+                    task_id=task.task_id,
+                )
             continue
 
         outcome = await _run_task_attempts(
-            task, run_id=run_id, completed=completed, agent=agent, verifier=verifier,
+            task,
+            run_id=run_id,
+            completed=completed,
+            agent=agent,
+            verifier=verifier,
+            report=report,
+            checkpoint_path=checkpoint_path,
         )
         report.outcomes[task.task_id] = outcome
         if outcome.status == "success" and outcome.result is not None:
             completed[task.task_id] = outcome.result
+        if checkpoint_path is not None:
+            write_execution_checkpoint(
+                checkpoint_path, report,
+                event="task_complete",
+                completed=completed,
+                task_id=task.task_id,
+            )
 
     finalize_run_status(report)
+    if checkpoint_path is not None:
+        write_execution_checkpoint(
+            checkpoint_path, report, event="run_complete", completed=completed,
+        )
     return report
