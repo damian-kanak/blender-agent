@@ -78,7 +78,7 @@ def test_live_policy_rejects_checkpoint_and_retries(tmp_path):
         verification_criteria=tasks[0].verification_criteria,
         retry_safe=True,
     )
-    with pytest.raises(LiveWheelExecutionError, match="live_checkpoint_recovery_disabled"):
+    with pytest.raises(LiveWheelExecutionError, match="wheel_restart_recovery_disabled"):
         asyncio.run(run_coordinated_wheel_assembly(
             tmp_path / "chk",
             run_id="policy",
@@ -87,7 +87,7 @@ def test_live_policy_rejects_checkpoint_and_retries(tmp_path):
             tasks=tasks,
             checkpoint_dir=tmp_path / "checkpoint",
         ))
-    with pytest.raises(LiveWheelExecutionError, match="live_restart_recovery_disabled"):
+    with pytest.raises(LiveWheelExecutionError, match="wheel_restart_recovery_disabled"):
         asyncio.run(run_coordinated_wheel_assembly(
             tmp_path / "resume",
             run_id="policy",
@@ -103,6 +103,15 @@ def test_live_policy_rejects_checkpoint_and_retries(tmp_path):
             session=session,
             scene_id=7,
             tasks=[retry_task, *tasks[1:]],
+        ))
+
+
+def test_rejects_paid_modelling_before_execution(tmp_path):
+    with pytest.raises(LiveWheelExecutionError, match="paid_modelling_disabled"):
+        asyncio.run(run_coordinated_wheel_assembly(
+            tmp_path / "paid",
+            run_id="paid",
+            paid=True,
         ))
 
 

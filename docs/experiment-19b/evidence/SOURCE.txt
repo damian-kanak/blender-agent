@@ -1,0 +1,3 @@
+Blender targeted captures from output/multimodal/29d94de826094b35a382abfa814217e9
+(uv run python examples/coordinated_wheel_demo.py --blender --yes).
+Coordinator report: coordination_report.json in the same run directory.

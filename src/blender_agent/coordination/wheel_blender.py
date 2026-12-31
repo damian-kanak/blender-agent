@@ -22,19 +22,25 @@ class LiveWheelExecutionError(ValueError):
 MESH_CAPTURE_KEYS = ("tyre", "rim", "hub", "brake_disc_left", "brake_disc_right")
 
 
-def enforce_live_mutation_policy(
+# Wheel runs do not support coordinator checkpoint resume until Blender scene
+# state can be rehydrated safely alongside coordination_report.json.
+WHEEL_RESTART_RECOVERY_ENABLED = False
+
+
+def enforce_wheel_execution_policy(
     *,
-    session: Any,
+    paid: bool,
     checkpoint_dir: Path | None,
     resume: bool,
+    session: Any,
     tasks: Sequence[TaskSpec],
 ):
+    if paid:
+        raise LiveWheelExecutionError("paid_modelling_disabled")
+    if not WHEEL_RESTART_RECOVERY_ENABLED and (checkpoint_dir is not None or resume):
+        raise LiveWheelExecutionError("wheel_restart_recovery_disabled")
     if session is None:
         return
-    if checkpoint_dir is not None:
-        raise LiveWheelExecutionError("live_checkpoint_recovery_disabled")
-    if resume:
-        raise LiveWheelExecutionError("live_restart_recovery_disabled")
     for task in tasks:
         if task.retry_safe:
             raise LiveWheelExecutionError("live_coordinator_retries_disabled")
@@ -185,13 +191,14 @@ async def run_coordinated_wheel_assembly(
         raw_tasks = list(tasks)
         planning_source = "explicit_tasks"
 
-    validate_planned_specifications(raw_tasks)
-    enforce_live_mutation_policy(
-        session=session,
+    enforce_wheel_execution_policy(
+        paid=paid,
         checkpoint_dir=checkpoint_dir,
         resume=resume,
+        session=session,
         tasks=raw_tasks,
     )
+    validate_planned_specifications(raw_tasks)
     plan_tasks = prepare_wheel_tasks(raw_tasks, validate=False)
     if session is not None and type(scene_id) is not int:
         raise ValueError("An isolated Blender scene ID is required")
@@ -207,8 +214,8 @@ async def run_coordinated_wheel_assembly(
         run_id=run_id,
         tasks=plan_tasks,
         agents=build_wheel_simulation_agents(state),
-        checkpoint_dir=checkpoint_dir if session is None else None,
-        resume=resume if session is None else False,
+        checkpoint_dir=None,
+        resume=False,
     )
     scene_mode = "blender" if session is not None else "simulation"
     captures = None
