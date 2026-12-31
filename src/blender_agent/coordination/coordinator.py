@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Sequence
 
+from blender_agent.coordination.verification import TaskResultVerifier
 from blender_agent.coordination.contracts import (
     AgentContractError,
     AgentExecutionContext,
@@ -53,6 +54,22 @@ def select_task_agent(agents: Sequence[TaskAgent], task: TaskSpec) -> TaskAgent:
     raise AgentContractError(f"no_agent_for_task:{task.task_id}")
 
 
+async def apply_verification(
+    task: TaskSpec,
+    result: AgentExecutionResult,
+    context: AgentExecutionContext,
+    verifier: TaskResultVerifier,
+) -> tuple[str, str | None]:
+    """Return coordinated status and reason after independent verification."""
+    try:
+        verdict = await verifier.verify(task, result, context)
+    except Exception as error:
+        return "failed", error.__class__.__name__
+    if not verdict.accepted:
+        return "failed", verdict.reason or "verification_rejected"
+    return "success", result.reason
+
+
 def finalize_run_status(report: CoordinationRunReport):
     """Required tasks must all succeed; any failure or skip fails the run."""
     if any(outcome.status != "success" for outcome in report.outcomes.values()):
@@ -66,6 +83,7 @@ async def run_coordinated_tasks(
     run_id: str,
     tasks: list[TaskSpec],
     agents: Sequence[TaskAgent],
+    verifier: TaskResultVerifier | None = None,
 ) -> CoordinationRunReport:
     """Execute tasks in graph order, recording outcomes and skipping blocked dependants."""
     ordered = validate_task_graph(tasks)
@@ -111,13 +129,19 @@ async def run_coordinated_tasks(
             continue
 
         stored = isolate_execution_result(result)
+        outcome_status = stored.status
+        outcome_reason = stored.reason
+        if stored.status == "success" and verifier is not None:
+            outcome_status, outcome_reason = await apply_verification(
+                task, stored, context, verifier,
+            )
         report.outcomes[task.task_id] = CoordinatedTaskOutcome(
             task_id=task.task_id,
-            status=stored.status,
-            reason=stored.reason,
+            status=outcome_status,
+            reason=outcome_reason,
             result=stored,
         )
-        if stored.status == "success":
+        if outcome_status == "success":
             completed[task.task_id] = stored
 
     finalize_run_status(report)

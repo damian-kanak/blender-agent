@@ -12,6 +12,7 @@ from blender_agent.coordination.coordinator import (
     run_coordinated_tasks,
     select_task_agent,
 )
+from blender_agent.coordination.verification import TaskResultVerifier, VerificationVerdict
 
 __all__ = [
     "AgentContractError",
@@ -20,6 +21,8 @@ __all__ = [
     "CoordinationRunReport",
     "CoordinatedTaskOutcome",
     "TaskAgent",
+    "TaskResultVerifier",
+    "VerificationVerdict",
     "invoke_task_agent",
     "run_coordinated_tasks",
     "select_task_agent",
