@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from blender_agent.coordination.contracts import AgentExecutionContext
 from blender_agent.development.coordination import (
     PARTIAL_COORDINATION_TASK_IDS,
     partial_workflow_execution_metadata,
@@ -36,7 +37,15 @@ def coordination_repo(tmp_path, monkeypatch):
     git(root, "remote", "add", "origin", str(tmp_path / "origin"))
     (root / "tools").symlink_to(TOOLS, target_is_directory=True)
     (root / ".gitignore").write_text("output/\n__pycache__/\n.pytest_cache/\n")
-    (root / "test_example.py").write_text("def test_example(): assert True\n")
+    (root / "test_app_output.py").write_text(
+        "import subprocess\n"
+        "import sys\n"
+        "from pathlib import Path\n\n\n"
+        "def test_app_prints_expected_line():\n"
+        "    out = subprocess.check_output([sys.executable, 'src/app.py'], cwd=Path(__file__).resolve().parent, text=True)\n"
+        "    assert out.strip() == 'world'\n",
+        encoding="utf-8",
+    )
     src = root / "src"
     src.mkdir()
     (src / "app.py").write_text("print('hello')\n", encoding="utf-8")
@@ -62,13 +71,6 @@ def app_patch() -> str:
         "-print('hello')\n"
         "+print('world')\n"
     )
-
-
-def test_partial_workflow_metadata_is_not_full_acceptance():
-    meta = partial_workflow_execution_metadata()
-    assert meta["workflow_mode"] == "partial"
-    assert meta["acceptance_claimed"] is False
-    assert meta["stages"] == list(PARTIAL_COORDINATION_TASK_IDS)
 
 
 def test_partial_coordination_runs_branch_through_tests(coordination_repo: Path):
@@ -117,3 +119,41 @@ def test_partial_coordination_propagates_implementer_failure(coordination_repo: 
     assert report.outcomes["run_tests"].blocked_by == ("commit_change",)
     with pytest.raises(DevelopmentError, match="partial_workflow_not_successful"):
         verify_partial_workflow_continuity(report, expected_branch=BRANCH)
+
+
+def test_partial_coordination_metadata_is_not_full_acceptance():
+    meta = partial_workflow_execution_metadata()
+    assert meta["workflow_mode"] == "partial"
+    assert meta["acceptance_claimed"] is False
+    assert meta["stages"] == list(PARTIAL_COORDINATION_TASK_IDS)
+
+
+def test_partial_coordination_blocks_checkout_drift_before_implement_patch(coordination_repo: Path):
+    from blender_agent.coordination.contracts import invoke_task_agent
+    from blender_agent.development.agents import BranchSetupAgent, ImplementerAgent
+    from blender_agent.development.agents.scope_planner import ScopePlannerAgent
+    from blender_agent.development.providers import standard_development_workflow_plan, workflow_task_from_plan
+
+    plan = standard_development_workflow_plan(BRANCH)
+    setup = asyncio.run(invoke_task_agent(
+        BranchSetupAgent(coordination_repo),
+        workflow_task_from_plan(plan, "branch_setup"),
+        AgentExecutionContext("setup"),
+    ))
+    assert setup.status == "success"
+    scope = asyncio.run(invoke_task_agent(
+        ScopePlannerAgent(repo_root=coordination_repo),
+        workflow_task_from_plan(plan, "scope_plan"),
+        AgentExecutionContext("scope", completed={"branch_setup": setup}),
+    ))
+    assert scope.status == "success"
+    git(coordination_repo, "commit", "--allow-empty", "-m", "drift before implement")
+
+    implement = asyncio.run(invoke_task_agent(
+        ImplementerAgent(coordination_repo, patch_provider=lambda task, context: app_patch()),
+        workflow_task_from_plan(plan, "implement_change"),
+        AgentExecutionContext("implement", completed={"scope_plan": scope}),
+    ))
+    assert implement.status == "failed"
+    assert implement.reason == "checkout_changed"
+    assert (coordination_repo / "src" / "app.py").read_text(encoding="utf-8") == "print('hello')\n"

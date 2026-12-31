@@ -9,6 +9,7 @@ from blender_agent.development.fingerprints import fingerprint_worktree_files
 from blender_agent.development.orchestrator_client import fetch_development_status
 from blender_agent.development.patch import apply_predefined_patch, checklist_path_for_branch
 from blender_agent.development.specifications import DevelopmentError, validate_development_task
+from blender_agent.development.worktree_continuity import verify_prior_stage_continuity
 from blender_agent.planning.task_graph import TaskSpec
 
 StatusProvider = Callable[..., dict[str, Any]]
@@ -49,6 +50,18 @@ class ImplementerAgent:
         before, worktree_reason = _snapshot_worktree(self._status_provider)
         if worktree_reason is not None:
             return _failed(task, worktree_reason)
+
+        continuity = verify_prior_stage_continuity(
+            self._repo_root,
+            context,
+            "scope_plan",
+            prior_agent_id="dev-scope-planner",
+            head_keys=("head",),
+            worktree=before,
+        )
+        if continuity is not None:
+            reason, outputs = continuity
+            return _failed(task, reason, outputs=outputs)
 
         try:
             patch_text = self._patch_provider(task, context)

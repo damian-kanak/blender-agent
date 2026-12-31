@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from blender_agent.coordination.contracts import AgentExecutionContext, invoke_task_agent
+from blender_agent.coordination.contracts import AgentExecutionContext, AgentExecutionResult, invoke_task_agent
 from blender_agent.development.agents.commit import CommitAgent
 from blender_agent.development.agents.implementer import ImplementerAgent
 from blender_agent.development.fingerprints import fingerprint_worktree_files
@@ -83,6 +83,22 @@ def status_report(*, head: str):
     }
 
 
+def implement_context(run_id: str, git_repo: Path) -> AgentExecutionContext:
+    head = git(git_repo, "rev-parse", "HEAD")
+    return AgentExecutionContext(
+        run_id,
+        completed={
+            "scope_plan": AgentExecutionResult(
+                task_id="scope_plan",
+                status="success",
+                agent_id="dev-scope-planner",
+                reason="plan_validated",
+                outputs={"branch": BRANCH, "head": head, "plan_id": "standard-dev-workflow"},
+            )
+        },
+    )
+
+
 def app_patch() -> str:
     return (
         "diff --git a/src/app.py b/src/app.py\n"
@@ -104,7 +120,7 @@ def test_commit_rejects_subsequent_modification_of_approved_file(git_repo: Path)
     implemented = asyncio.run(invoke_task_agent(
         implementer,
         implement_task(),
-        AgentExecutionContext("dev-implement"),
+        implement_context("dev-implement", git_repo),
     ))
     assert implemented.status == "success"
     approved = fingerprint_worktree_files(git_repo, ["src/app.py"])

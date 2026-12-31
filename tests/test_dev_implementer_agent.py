@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from blender_agent.coordination.contracts import AgentExecutionContext, invoke_task_agent
+from blender_agent.coordination.contracts import AgentExecutionContext, AgentExecutionResult, invoke_task_agent
 from blender_agent.development.agents.implementer import ImplementerAgent
 from blender_agent.development.fingerprints import fingerprint_worktree_files
 from blender_agent.development.patch import inspect_unified_diff, validate_patch_against_scope
@@ -60,6 +60,26 @@ def implement_task(*, allowed_paths=None, max_loc_delta=20) -> TaskSpec:
     )
 
 
+def implement_context(run_id: str, git_repo: Path) -> AgentExecutionContext:
+    head = git(git_repo, "rev-parse", "HEAD")
+    return AgentExecutionContext(
+        run_id,
+        completed={
+            "scope_plan": AgentExecutionResult(
+                task_id="scope_plan",
+                status="success",
+                agent_id="dev-scope-planner",
+                reason="plan_validated",
+                outputs={
+                    "branch": BRANCH,
+                    "head": head,
+                    "plan_id": "standard-dev-workflow",
+                },
+            )
+        },
+    )
+
+
 def status_report(*, branch: str = BRANCH, dirty: bool = False, issues=None, head: str | None = None):
     return {
         "operation": "status",
@@ -94,7 +114,7 @@ def test_implementer_applies_predefined_patch(git_repo: Path):
     result = asyncio.run(invoke_task_agent(
         agent,
         implement_task(),
-        AgentExecutionContext("dev-implement"),
+        implement_context("dev-implement", git_repo),
     ))
     assert result.status == "success"
     assert result.outputs["files_touched"] == ["src/app.py"]
@@ -120,7 +140,7 @@ def test_implementer_rejects_path_outside_scope_before_mutation(git_repo: Path):
         status_provider=lambda **kwargs: status_report(head=git(git_repo, "rev-parse", "HEAD")),
         patch_provider=lambda task, context: patch,
     )
-    result = asyncio.run(invoke_task_agent(agent, implement_task(), AgentExecutionContext("r")))
+    result = asyncio.run(invoke_task_agent(agent, implement_task(), implement_context("r", git_repo)))
     assert result.status == "failed"
     assert result.reason == "path_outside_scope"
     assert (git_repo / "README.md").read_text(encoding="utf-8") == original
@@ -137,7 +157,7 @@ def test_implementer_rejects_loc_delta_before_mutation(git_repo: Path):
     result = asyncio.run(invoke_task_agent(
         agent,
         implement_task(max_loc_delta=1),
-        AgentExecutionContext("r"),
+        implement_context("r", git_repo),
     ))
     assert result.status == "failed"
     assert result.reason == "loc_delta_exceeded"
@@ -152,7 +172,7 @@ def test_implementer_rejects_dirty_worktree(git_repo: Path):
         status_provider=lambda **kwargs: status_report(dirty=True, issues=["dirty_worktree"]),
         patch_provider=lambda task, context: app_patch(),
     )
-    result = asyncio.run(invoke_task_agent(agent, implement_task(), AgentExecutionContext("r")))
+    result = asyncio.run(invoke_task_agent(agent, implement_task(), implement_context("r", git_repo)))
     assert result.status == "failed"
     assert result.reason == "dirty_worktree"
     assert (git_repo / "src" / "app.py").read_text(encoding="utf-8") == "print('dirty')\n"
@@ -163,7 +183,7 @@ def test_implementer_requires_predefined_patch(git_repo: Path):
         git_repo,
         status_provider=lambda **kwargs: status_report(head=git(git_repo, "rev-parse", "HEAD")),
     )
-    result = asyncio.run(invoke_task_agent(agent, implement_task(), AgentExecutionContext("r")))
+    result = asyncio.run(invoke_task_agent(agent, implement_task(), implement_context("r", git_repo)))
     assert result.status == "failed"
     assert result.reason == "patch_required"
     assert git(git_repo, "status", "--porcelain") == ""
@@ -202,7 +222,7 @@ def test_git_stats_reject_prefix_stripped_path_outside_scope(git_repo: Path):
         status_provider=lambda **kwargs: status_report(head=git(git_repo, "rev-parse", "HEAD")),
         patch_provider=lambda task, context: patch,
     )
-    result = asyncio.run(invoke_task_agent(agent, implement_task(), AgentExecutionContext("r")))
+    result = asyncio.run(invoke_task_agent(agent, implement_task(), implement_context("r", git_repo)))
     assert result.status == "failed"
     assert result.reason == "path_outside_scope"
     assert (git_repo / "app.py").read_text(encoding="utf-8") == original_root
@@ -231,7 +251,7 @@ def test_git_stats_ignore_header_like_hunk_content(git_repo: Path):
         status_provider=lambda **kwargs: status_report(head=git(git_repo, "rev-parse", "HEAD")),
         patch_provider=lambda task, context: patch,
     )
-    result = asyncio.run(invoke_task_agent(agent, implement_task(), AgentExecutionContext("r")))
+    result = asyncio.run(invoke_task_agent(agent, implement_task(), implement_context("r", git_repo)))
     assert result.status == "success"
     assert result.outputs["files_touched"] == ["src/app.py"]
     assert result.outputs["diff_stat"]["loc_delta"] == 3

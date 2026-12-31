@@ -169,7 +169,7 @@ def test_commit_agent_rejects_changed_head(git_repo: Path):
         commit_context(bound_implementer_result(git_repo, head=previous)),
     ))
     assert result.status == "failed"
-    assert result.reason == "head_changed"
+    assert result.reason in {"head_changed", "checkout_changed"}
     assert git(git_repo, "rev-parse", "HEAD") == moved
     assert (git_repo / "src" / "app.py").read_text(encoding="utf-8") == "print('world')\n"
 

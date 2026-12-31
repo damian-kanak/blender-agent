@@ -13,6 +13,7 @@ from blender_agent.development.fingerprints import (
     validate_file_fingerprints,
 )
 from blender_agent.development.patch import checklist_path_for_branch
+from blender_agent.development.worktree_continuity import verify_prior_stage_continuity
 from blender_agent.development.specifications import DevelopmentError, validate_development_task
 from blender_agent.planning.task_graph import TaskSpec
 
@@ -48,6 +49,17 @@ class CommitAgent:
         )
         if evidence_reason is not None:
             return _failed(task, evidence_reason, outputs=evidence)
+
+        continuity = verify_prior_stage_continuity(
+            self._repo_root,
+            context,
+            implementer_task_id,
+            prior_agent_id=_IMPLEMENTER_AGENT_ID,
+            head_keys=("head",),
+        )
+        if continuity is not None:
+            reason, outputs = continuity
+            return _failed(task, reason, outputs=outputs)
 
         try:
             branch = _git_branch(self._repo_root)

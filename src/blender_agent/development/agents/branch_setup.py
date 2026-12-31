@@ -94,6 +94,7 @@ class BranchSetupAgent:
             reason="branch_ready",
             outputs={
                 "branch": branch,
+                "head": head,
                 "checklist_path": checklist["checklist_path"],
                 "checklist_commit": checklist["checklist_commit"],
                 "dirty": False,
@@ -101,6 +102,7 @@ class BranchSetupAgent:
                 "verification": {
                     "branch_matches": True,
                     "checklist_present": True,
+                    "worktree_snapshot": True,
                 },
             },
         )

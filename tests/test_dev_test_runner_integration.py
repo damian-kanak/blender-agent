@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from blender_agent.coordination.contracts import AgentExecutionContext, invoke_task_agent
+from blender_agent.coordination.contracts import AgentExecutionContext, AgentExecutionResult, invoke_task_agent
 from blender_agent.development.agents.test_runner import RunTestsAgent
-from blender_agent.development.providers import standard_development_workflow_plan, workflow_task_from_plan
+from blender_agent.development.providers import COMMIT_TASK_ID, standard_development_workflow_plan, workflow_task_from_plan
 
 TOOLS = Path(__file__).resolve().parents[1] / "tools"
 
@@ -51,7 +51,19 @@ def test_runner_runs_orchestrator_test_and_records_current_evidence(dev_repo):
     head_before = git(dev_repo, "rev-parse", "HEAD")
 
     agent = RunTestsAgent(dev_repo)
-    result = asyncio.run(invoke_task_agent(agent, task, AgentExecutionContext("integration")))
+    context = AgentExecutionContext(
+        "integration",
+        completed={
+            COMMIT_TASK_ID: AgentExecutionResult(
+                task_id=COMMIT_TASK_ID,
+                status="success",
+                agent_id="dev-commit",
+                reason="committed",
+                outputs={"branch": branch, "commit": head_before},
+            )
+        },
+    )
+    result = asyncio.run(invoke_task_agent(agent, task, context))
 
     assert result.status == "success"
     assert result.outputs["head"] == head_before

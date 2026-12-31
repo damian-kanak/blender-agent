@@ -41,7 +41,7 @@ def build_development_agents(
 ) -> list[TaskAgent]:
     return [
         BranchSetupAgent(repo_root),
-        ScopePlannerAgent(),
+        ScopePlannerAgent(repo_root=repo_root),
         ImplementerAgent(repo_root, patch_provider=patch_provider),
         CommitAgent(repo_root),
         RunTestsAgent(repo_root, test_provider=test_provider),

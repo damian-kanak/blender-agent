@@ -15,13 +15,17 @@ def scope_task():
     return workflow_task_from_plan(standard_development_workflow_plan(BRANCH), "scope_plan")
 
 
-def branch_setup_result(*, branch: str = BRANCH, status: str = "success") -> AgentExecutionResult:
+def branch_setup_result(*, branch: str = BRANCH, head: str = "head000", status: str = "success") -> AgentExecutionResult:
     return AgentExecutionResult(
         task_id="branch_setup",
         status=status,
         agent_id="dev-branch-setup",
         reason="branch_ready",
-        outputs={"branch": branch, "checklist_path": f"docs/acceptance/{branch}.json"},
+        outputs={
+            "branch": branch,
+            "head": head,
+            "checklist_path": f"docs/acceptance/{branch}.json",
+        },
     )
 
 

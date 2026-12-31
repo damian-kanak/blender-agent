@@ -2,7 +2,8 @@
 import asyncio
 from pathlib import Path
 
-from blender_agent.coordination.contracts import AgentExecutionContext, invoke_task_agent
+from blender_agent.coordination.contracts import AgentExecutionContext, AgentExecutionResult, invoke_task_agent
+from blender_agent.development.providers import COMMIT_TASK_ID
 from blender_agent.development.agents.test_runner import RunTestsAgent
 from blender_agent.development.providers import standard_development_workflow_plan, workflow_task_from_plan
 from blender_agent.planning.task_graph import TaskSpec
@@ -14,6 +15,21 @@ EVIDENCE_COMMIT = HEAD
 
 def run_tests_task() -> TaskSpec:
     return workflow_task_from_plan(standard_development_workflow_plan(BRANCH), "run_tests")
+
+
+def run_tests_context(run_id: str, *, branch: str = BRANCH, head: str = HEAD) -> AgentExecutionContext:
+    return AgentExecutionContext(
+        run_id,
+        completed={
+            COMMIT_TASK_ID: AgentExecutionResult(
+                task_id=COMMIT_TASK_ID,
+                status="success",
+                agent_id="dev-commit",
+                reason="committed",
+                outputs={"branch": branch, "commit": head},
+            )
+        },
+    )
 
 
 def status_report(
@@ -58,7 +74,7 @@ def test_runner_succeeds_when_tests_pass_and_evidence_current(tmp_path: Path):
         }
 
     agent = RunTestsAgent(tmp_path, status_provider=status_provider, test_provider=test_provider)
-    result = asyncio.run(invoke_task_agent(agent, run_tests_task(), AgentExecutionContext("dev-test")))
+    result = asyncio.run(invoke_task_agent(agent, run_tests_task(), run_tests_context("dev-test")))
     assert result.status == "success"
     assert result.outputs["tests_evidence_commit"] == EVIDENCE_COMMIT
     assert result.outputs["verification"]["tests_passed"] is True
@@ -75,7 +91,7 @@ def test_runner_rejects_failed_test_command(tmp_path: Path):
             "details": {"result": "failed", "exit_code": 1, "summary": "1 failed"},
         },
     )
-    result = asyncio.run(invoke_task_agent(agent, run_tests_task(), AgentExecutionContext("r")))
+    result = asyncio.run(invoke_task_agent(agent, run_tests_task(), run_tests_context("r")))
     assert result.status == "failed"
     assert result.reason == "tests_failed"
     assert result.outputs["exit_code"] == 1
@@ -91,7 +107,7 @@ def test_runner_rejects_blocked_test(tmp_path: Path):
             "reason": "dirty_worktree",
         },
     )
-    result = asyncio.run(invoke_task_agent(agent, run_tests_task(), AgentExecutionContext("r")))
+    result = asyncio.run(invoke_task_agent(agent, run_tests_task(), run_tests_context("r")))
     assert result.status == "failed"
     assert result.reason == "dirty_worktree"
 
@@ -111,7 +127,7 @@ def test_runner_rejects_stale_tests_evidence_after_run(tmp_path: Path):
             "details": {"result": "passed", "exit_code": 0, "summary": "ok"},
         },
     )
-    result = asyncio.run(invoke_task_agent(agent, run_tests_task(), AgentExecutionContext("r")))
+    result = asyncio.run(invoke_task_agent(agent, run_tests_task(), run_tests_context("r")))
     assert result.status == "failed"
     assert result.reason == "tests_stale"
 
@@ -122,7 +138,7 @@ def test_runner_rejects_dirty_worktree_before_test(tmp_path: Path):
         status_provider=lambda **kwargs: status_report(dirty=True, issues=["dirty_worktree"]),
         test_provider=lambda _root: (_ for _ in ()).throw(AssertionError("test must not run")),
     )
-    result = asyncio.run(invoke_task_agent(agent, run_tests_task(), AgentExecutionContext("r")))
+    result = asyncio.run(invoke_task_agent(agent, run_tests_task(), run_tests_context("r")))
     assert result.status == "failed"
     assert result.reason == "dirty_worktree"
 
@@ -145,6 +161,6 @@ def test_runner_rejects_head_change_after_test(tmp_path: Path):
             "details": {"result": "passed", "exit_code": 0, "summary": "ok"},
         },
     )
-    result = asyncio.run(invoke_task_agent(agent, run_tests_task(), AgentExecutionContext("r")))
+    result = asyncio.run(invoke_task_agent(agent, run_tests_task(), run_tests_context("r")))
     assert result.status == "failed"
     assert result.reason == "head_changed"

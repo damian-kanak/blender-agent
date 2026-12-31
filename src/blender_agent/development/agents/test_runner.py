@@ -6,7 +6,9 @@ from typing import Any, Callable
 
 from blender_agent.coordination.contracts import AgentExecutionContext, AgentExecutionResult
 from blender_agent.development.orchestrator_client import fetch_development_status
+from blender_agent.development.providers import COMMIT_TASK_ID
 from blender_agent.development.specifications import validate_development_task
+from blender_agent.development.worktree_continuity import verify_prior_stage_continuity
 from blender_agent.planning.task_graph import TaskSpec
 
 StatusProvider = Callable[..., dict[str, Any]]
@@ -50,6 +52,18 @@ class RunTestsAgent:
 
         branch_before = before["branch"]
         head_before = before["head"]
+
+        continuity = verify_prior_stage_continuity(
+            self._repo_root,
+            context,
+            COMMIT_TASK_ID,
+            prior_agent_id="dev-commit",
+            head_keys=("commit", "head"),
+            worktree=before,
+        )
+        if continuity is not None:
+            reason, outputs = continuity
+            return _failed(task, reason, outputs=outputs)
 
         try:
             test_report = self._test_provider(self._repo_root)

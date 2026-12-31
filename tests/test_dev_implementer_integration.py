@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from blender_agent.coordination.contracts import AgentExecutionContext, invoke_task_agent
+from blender_agent.coordination.contracts import AgentExecutionContext, AgentExecutionResult, invoke_task_agent
 from blender_agent.development.agents.implementer import ImplementerAgent
 from blender_agent.development.fingerprints import fingerprint_worktree_files
 from blender_agent.development.patch import apply_predefined_patch
@@ -70,6 +70,22 @@ def implement_task(branch: str = "experiment-19c-implementer") -> TaskSpec:
     )
 
 
+def implement_context(run_id: str, dev_repo: Path, branch: str = "experiment-19c-implementer") -> AgentExecutionContext:
+    head = git(dev_repo, "rev-parse", "HEAD")
+    return AgentExecutionContext(
+        run_id,
+        completed={
+            "scope_plan": AgentExecutionResult(
+                task_id="scope_plan",
+                status="success",
+                agent_id="dev-scope-planner",
+                reason="plan_validated",
+                outputs={"branch": branch, "head": head, "plan_id": "standard-dev-workflow"},
+            )
+        },
+    )
+
+
 def app_patch() -> str:
     return (
         "diff --git a/src/app.py b/src/app.py\n"
@@ -90,7 +106,7 @@ def test_implementer_applies_patch_on_clean_orchestrator_worktree(dev_repo):
     result = asyncio.run(invoke_task_agent(
         agent,
         implement_task(),
-        AgentExecutionContext("integration"),
+        implement_context("integration", dev_repo),
     ))
     assert result.status == "success"
     assert result.outputs["head"] == head
@@ -139,7 +155,7 @@ def test_git_dir_patch_is_rejected_before_mutation(dev_repo):
     result = asyncio.run(invoke_task_agent(
         agent,
         implement_task(),
-        AgentExecutionContext("integration"),
+        implement_context("integration", dev_repo),
     ))
     assert result.status == "failed"
     assert result.reason == "unsafe_patch_path"
@@ -175,7 +191,7 @@ def test_dirty_worktree_blocks_implementer(dev_repo):
     result = asyncio.run(invoke_task_agent(
         agent,
         implement_task(),
-        AgentExecutionContext("integration"),
+        implement_context("integration", dev_repo),
     ))
     assert result.status == "failed"
     assert result.reason == "dirty_worktree"
@@ -211,7 +227,7 @@ def test_checklist_modification_is_rejected_before_mutation(dev_repo):
     result = asyncio.run(invoke_task_agent(
         agent,
         task,
-        AgentExecutionContext("integration"),
+        implement_context("integration", dev_repo, branch=branch),
     ))
     assert result.status == "failed"
     assert result.reason == "protected_checklist_path"
