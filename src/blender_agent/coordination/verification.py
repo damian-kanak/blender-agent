@@ -14,6 +14,20 @@ class VerificationVerdict:
     reason: str | None = None
 
 
+class VerificationContractError(ValueError):
+    pass
+
+
+def normalize_verdict(verdict: object) -> VerificationVerdict:
+    if not isinstance(verdict, VerificationVerdict):
+        raise VerificationContractError("invalid_verification_verdict")
+    if type(verdict.accepted) is not bool:
+        raise VerificationContractError("invalid_verification_verdict")
+    if verdict.reason is not None and type(verdict.reason) is not str:
+        raise VerificationContractError("invalid_verification_verdict")
+    return verdict
+
+
 @runtime_checkable
 class TaskResultVerifier(Protocol):
     async def verify(

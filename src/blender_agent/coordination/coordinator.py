@@ -4,7 +4,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Sequence
 
-from blender_agent.coordination.verification import TaskResultVerifier
+from blender_agent.coordination.verification import (
+    TaskResultVerifier,
+    VerificationContractError,
+    normalize_verdict,
+)
 from blender_agent.coordination.contracts import (
     AgentContractError,
     AgentExecutionContext,
@@ -57,12 +61,19 @@ def select_task_agent(agents: Sequence[TaskAgent], task: TaskSpec) -> TaskAgent:
 async def apply_verification(
     task: TaskSpec,
     result: AgentExecutionResult,
-    context: AgentExecutionContext,
+    *,
+    run_id: str,
+    completed: dict[str, AgentExecutionResult],
     verifier: TaskResultVerifier,
 ) -> tuple[str, str | None]:
     """Return coordinated status and reason after independent verification."""
+    isolated_result = isolate_execution_result(result)
+    verify_context = dependency_context(run_id, task, completed)
     try:
-        verdict = await verifier.verify(task, result, context)
+        raw = await verifier.verify(task, isolated_result, verify_context)
+        verdict = normalize_verdict(raw)
+    except VerificationContractError as error:
+        return "failed", str(error)
     except Exception as error:
         return "failed", error.__class__.__name__
     if not verdict.accepted:
@@ -133,7 +144,7 @@ async def run_coordinated_tasks(
         outcome_reason = stored.reason
         if stored.status == "success" and verifier is not None:
             outcome_status, outcome_reason = await apply_verification(
-                task, stored, context, verifier,
+                task, stored, run_id=run_id, completed=completed, verifier=verifier,
             )
         report.outcomes[task.task_id] = CoordinatedTaskOutcome(
             task_id=task.task_id,

@@ -66,3 +66,61 @@ def test_verifier_exception_fails_task_safely():
     assert report.outcomes["b"].reason == "RuntimeError"
     assert report.outcomes["c"].status == "skipped"
     assert recorder.call_order == ["a", "b"]
+
+
+class MutatingVerifier:
+    async def verify(self, task: TaskSpec, result: AgentExecutionResult, context: AgentExecutionContext):
+        result.outputs["mutated"] = True
+        if "nested" in result.outputs and isinstance(result.outputs["nested"], dict):
+            result.outputs["nested"]["value"] = "changed"
+        for upstream in context.completed.values():
+            upstream.outputs["touched"] = True
+        return VerificationVerdict(accepted=True)
+
+
+class NestedOutputAgent:
+    agent_id = "nested"
+
+    def supports(self, task: TaskSpec) -> bool:
+        return True
+
+    async def execute(self, task: TaskSpec, context: AgentExecutionContext):
+        return AgentExecutionResult(
+            task_id=task.task_id,
+            status="success",
+            agent_id=self.agent_id,
+            outputs={"nested": {"value": task.task_id}},
+        )
+
+
+def test_verifier_mutation_cannot_change_stored_result():
+    report = asyncio.run(run_coordinated_tasks(
+        run_id="verify-isolated",
+        tasks=three_task_chain(),
+        agents=[NestedOutputAgent()],
+        verifier=MutatingVerifier(),
+    ))
+    assert report.status == "success"
+    assert report.outcomes["a"].result.outputs == {"nested": {"value": "a"}}
+    assert report.outcomes["b"].result.outputs == {"nested": {"value": "b"}}
+
+
+class InvalidVerdictVerifier:
+    async def verify(self, task: TaskSpec, result: AgentExecutionResult, context: AgentExecutionContext):
+        if task.task_id == "b":
+            return {"accepted": True}
+        return VerificationVerdict(accepted=True)
+
+
+def test_invalid_verdict_fails_task_and_blocks_dependants():
+    report = asyncio.run(run_coordinated_tasks(
+        run_id="bad-verdict",
+        tasks=three_task_chain(),
+        agents=[RecordingAgent()],
+        verifier=InvalidVerdictVerifier(),
+    ))
+    assert report.status == "failed"
+    assert report.outcomes["b"].status == "failed"
+    assert report.outcomes["b"].reason == "invalid_verification_verdict"
+    assert report.outcomes["c"].status == "skipped"
+    assert report.outcomes["c"].blocked_by == ("b",)
