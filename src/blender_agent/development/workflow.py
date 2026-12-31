@@ -36,13 +36,6 @@ STAGE_KIND_COMPONENT: dict[str, tuple[str, str]] = {
 }
 
 
-def uses_standard_development_workflow(tasks: list[TaskSpec]) -> bool:
-    for task in tasks:
-        if task.task_id == "scope_plan" and task.component == "scope":
-            return task.specification.get("plan_id") == STANDARD_DEV_PLAN_ID
-    return False
-
-
 def validate_mandatory_workflow_stages(tasks: list[TaskSpec]):
     """Require every mandatory stage with exact dependency ordering (no bypass)."""
     by_id = {task.task_id: task for task in tasks}
@@ -54,6 +47,9 @@ def validate_mandatory_workflow_stages(tasks: list[TaskSpec]):
             raise DevelopmentError(f"missing_mandatory_stage:{sorted(missing)[0]}")
         extra = ids - mandatory
         raise DevelopmentError(f"unexpected_workflow_stage:{sorted(extra)[0]}")
+    scope = by_id["scope_plan"]
+    if scope.specification.get("plan_id") != STANDARD_DEV_PLAN_ID:
+        raise DevelopmentError("workflow_plan_id_mismatch:scope_plan")
     for stage_id in MANDATORY_STAGE_IDS:
         task = by_id[stage_id]
         if task.dependencies != REQUIRED_DEPENDENCIES[stage_id]:

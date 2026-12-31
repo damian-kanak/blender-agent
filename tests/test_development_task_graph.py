@@ -10,7 +10,7 @@ from blender_agent.development import (
     validate_development_plan,
     validate_development_specifications,
 )
-from blender_agent.planning.task_graph import PlanningError, TaskSpec
+from blender_agent.planning.task_graph import PlanningError, TaskSpec, validate_task_graph
 
 BRANCH = "experiment-19c-development-coordination"
 
@@ -69,29 +69,19 @@ def test_rejects_wrong_kind_component_pair():
 
 
 def test_missing_dependency_raises_planning_error():
-    tasks = list(standard_development_workflow_plan(BRANCH))
-    scope = tasks[1]
-    tasks[1] = TaskSpec(
-        task_id=scope.task_id,
-        kind=scope.kind,
-        component=scope.component,
-        instruction=scope.instruction,
-        dependencies=scope.dependencies,
-        specification={**scope.specification, "plan_id": "custom-plan"},
-        verification_criteria=scope.verification_criteria,
-    )
-    base = tasks[-1]
-    tasks[-1] = TaskSpec(
-        task_id=base.task_id,
-        kind=base.kind,
-        component=base.component,
-        instruction=base.instruction,
-        dependencies=("missing_task",),
-        specification=base.specification,
-        verification_criteria=base.verification_criteria,
-    )
+    tasks = [
+        TaskSpec(
+            "only",
+            "setup",
+            "x",
+            ("missing",),
+            component="branch",
+            specification={"branch_name": "b", "checklist_path": "docs/acceptance/b.json"},
+            verification_criteria=("branch_matches", "checklist_present"),
+        ),
+    ]
     with pytest.raises(PlanningError, match="missing_dependency"):
-        validate_development_plan(tasks)
+        validate_task_graph(tasks)
 
 
 def test_circular_dependency_raises_planning_error():
@@ -125,7 +115,7 @@ def test_circular_dependency_raises_planning_error():
         ),
     ]
     with pytest.raises(PlanningError, match="circular_dependency"):
-        validate_development_plan(tasks)
+        validate_task_graph(tasks)
 
 
 def test_rejects_non_test_command_on_tests_task():
@@ -163,6 +153,22 @@ def test_rejects_non_finish_command_on_finish_task():
 def test_rejects_missing_mandatory_stage():
     tasks = [t for t in standard_development_workflow_plan(BRANCH) if t.task_id != "implement_change"]
     with pytest.raises(DevelopmentError, match="missing_mandatory_stage:implement_change"):
+        validate_development_plan(tasks)
+
+
+def test_rejects_changed_plan_id():
+    tasks = list(standard_development_workflow_plan(BRANCH))
+    scope = tasks[1]
+    tasks[1] = TaskSpec(
+        task_id=scope.task_id,
+        kind=scope.kind,
+        component=scope.component,
+        instruction=scope.instruction,
+        dependencies=scope.dependencies,
+        specification={**scope.specification, "plan_id": "custom-plan"},
+        verification_criteria=scope.verification_criteria,
+    )
+    with pytest.raises(DevelopmentError, match="workflow_plan_id_mismatch:scope_plan"):
         validate_development_plan(tasks)
 
 
