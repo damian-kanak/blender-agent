@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -64,6 +65,14 @@ def _outcome_payload(outcome: CoordinatedTaskOutcome) -> dict[str, Any]:
     }
 
 
+def _checkpoint_worktree_snapshot(
+    provider: Callable[[], dict[str, Any]] | None,
+) -> dict[str, Any] | None:
+    if provider is None:
+        return None
+    return normalize_json_compatible(provider())
+
+
 def write_execution_checkpoint(
     path: Path,
     report: CoordinationRunReport,
@@ -73,6 +82,7 @@ def write_execution_checkpoint(
     task_id: str | None = None,
     attempt_index: int | None = None,
     in_progress_attempts: tuple[CoordinatedTaskAttempt, ...] = (),
+    worktree: dict[str, Any] | None = None,
 ):
     outcomes = {key: _outcome_payload(value) for key, value in report.outcomes.items()}
     if task_id is not None and in_progress_attempts:
@@ -88,7 +98,7 @@ def write_execution_checkpoint(
             existing["attempts"] = [_attempt_payload(row) for row in in_progress_attempts]
             existing["status"] = "in_progress"
             outcomes[task_id] = existing
-    atomic_write_json(path, {
+    payload: dict[str, Any] = {
         "run_id": report.run_id,
         "status": report.status,
         "execution_order": list(report.execution_order),
@@ -96,7 +106,10 @@ def write_execution_checkpoint(
         "outcomes": outcomes,
         "completed": {key: _result_payload(value) for key, value in completed.items()},
         "event": {"kind": event, "task_id": task_id, "attempt_index": attempt_index},
-    })
+    }
+    if worktree is not None:
+        payload["worktree"] = worktree
+    atomic_write_json(path, payload)
 
 
 def dependency_context(
@@ -168,6 +181,7 @@ async def _run_task_attempts(
     verifier: TaskResultVerifier | None,
     report: CoordinationRunReport,
     checkpoint_path: Path | None = None,
+    checkpoint_worktree_provider: Callable[[], dict[str, Any]] | None = None,
 ) -> CoordinatedTaskOutcome:
     attempts: list[CoordinatedTaskAttempt] = []
     verification_feedback: dict[str, Any] | None = None
@@ -181,6 +195,7 @@ async def _run_task_attempts(
                 task_id=task.task_id,
                 attempt_index=attempt_index,
                 in_progress_attempts=tuple(attempts),
+                worktree=_checkpoint_worktree_snapshot(checkpoint_worktree_provider),
             )
         try:
             context = agent_context(run_id, task, completed, verification_feedback)
@@ -203,6 +218,7 @@ async def _run_task_attempts(
                     task_id=task.task_id,
                     attempt_index=attempt_index,
                     in_progress_attempts=tuple(attempts),
+                    worktree=_checkpoint_worktree_snapshot(checkpoint_worktree_provider),
                 )
             return outcome
         except Exception as error:
@@ -223,6 +239,7 @@ async def _run_task_attempts(
                     task_id=task.task_id,
                     attempt_index=attempt_index,
                     in_progress_attempts=tuple(attempts),
+                    worktree=_checkpoint_worktree_snapshot(checkpoint_worktree_provider),
                 )
             return outcome
 
@@ -250,6 +267,7 @@ async def _run_task_attempts(
                 task_id=task.task_id,
                 attempt_index=attempt_index,
                 in_progress_attempts=tuple(attempts),
+                worktree=_checkpoint_worktree_snapshot(checkpoint_worktree_provider),
             )
 
         if coordinated_status == "success":
@@ -313,6 +331,7 @@ async def run_coordinated_tasks(
     agents: Sequence[TaskAgent],
     verifier: TaskResultVerifier | None = None,
     checkpoint_dir: Path | None = None,
+    checkpoint_worktree_provider: Callable[[], dict[str, Any]] | None = None,
     resume: bool = False,
 ) -> CoordinationRunReport:
     """Execute tasks in graph order, recording outcomes and skipping blocked dependants."""
@@ -340,7 +359,11 @@ async def run_coordinated_tasks(
             raise CheckpointRecoveryError("checkpoint_missing")
         else:
             write_execution_checkpoint(
-                checkpoint_path, report, event="run_started", completed=completed,
+                checkpoint_path,
+                report,
+                event="run_started",
+                completed=completed,
+                worktree=_checkpoint_worktree_snapshot(checkpoint_worktree_provider),
             )
 
     for task in ordered:
@@ -364,6 +387,7 @@ async def run_coordinated_tasks(
                     event="task_skipped",
                     completed=completed,
                     task_id=task.task_id,
+                    worktree=_checkpoint_worktree_snapshot(checkpoint_worktree_provider),
                 )
             continue
 
@@ -381,6 +405,7 @@ async def run_coordinated_tasks(
                     event="task_failed",
                     completed=completed,
                     task_id=task.task_id,
+                    worktree=_checkpoint_worktree_snapshot(checkpoint_worktree_provider),
                 )
             continue
 
@@ -392,6 +417,7 @@ async def run_coordinated_tasks(
             verifier=verifier,
             report=report,
             checkpoint_path=checkpoint_path,
+            checkpoint_worktree_provider=checkpoint_worktree_provider,
         )
         report.outcomes[task.task_id] = outcome
         if outcome.status == "success" and outcome.result is not None:
@@ -402,11 +428,16 @@ async def run_coordinated_tasks(
                 event="task_complete",
                 completed=completed,
                 task_id=task.task_id,
+                worktree=_checkpoint_worktree_snapshot(checkpoint_worktree_provider),
             )
 
     finalize_run_status(report)
     if checkpoint_path is not None:
         write_execution_checkpoint(
-            checkpoint_path, report, event="run_complete", completed=completed,
+            checkpoint_path,
+            report,
+            event="run_complete",
+            completed=completed,
+            worktree=_checkpoint_worktree_snapshot(checkpoint_worktree_provider),
         )
     return report

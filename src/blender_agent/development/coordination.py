@@ -20,6 +20,7 @@ from blender_agent.development.agents import (
 )
 from blender_agent.development.agents.orchestrator_finish import FinishProvider
 from blender_agent.development.agents.scope_planner import ScopePlannerAgent
+from blender_agent.development.checkpoints import worktree_checkpoint_provider
 from blender_agent.development.orchestrator_client import fetch_development_status
 from blender_agent.development.workflow import MANDATORY_STAGE_IDS
 from blender_agent.development.providers import workflow_task_from_plan, standard_development_workflow_plan
@@ -308,9 +309,13 @@ async def run_full_development_coordination(
     observation_provider: Callable[..., Any] | None = None,
     status_provider: StatusProvider | None = None,
     finish_provider: FinishProvider | None = None,
+    checkpoint_dir: Path | None = None,
 ) -> CoordinationRunReport:
     """Run the complete eight-agent development workflow under the coordinator (C5.7)."""
     observation_provider = observation_provider or independent_checklist_observation_provider(repo_root)
+    worktree_provider = (
+        worktree_checkpoint_provider(repo_root) if checkpoint_dir is not None else None
+    )
     return await run_coordinated_tasks(
         run_id=run_id,
         tasks=full_coordination_tasks(branch),
@@ -322,6 +327,7 @@ async def run_full_development_coordination(
             status_provider=status_provider,
             finish_provider=finish_provider,
         ),
-        checkpoint_dir=None,
+        checkpoint_dir=checkpoint_dir,
+        checkpoint_worktree_provider=worktree_provider,
         resume=False,
     )
