@@ -1,0 +1,11 @@
+{
+  "modelling_experiment": false,
+  "criteria": [
+    "Development task graph model",
+    "Orchestrator-backed development agents",
+    "Coordinator-led development execution",
+    "Verification before stage advancement",
+    "Development run checkpoints",
+    "Offline end-to-end development workflow"
+  ]
+}

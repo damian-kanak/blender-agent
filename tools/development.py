@@ -109,19 +109,37 @@ def start(root, state, target):
             "next": "Commit only the acceptance checklist before implementation"}
 
 
-def save_tests(root, commit, result):
+def _prepare_evidence_file(root, relative_path):
     directory = root / "output" / "evidence"
-    path = directory / "tests.json"
+    path = root / relative_path
+    require(path == directory / path.name and path.parent == directory, "unsafe_evidence_path")
     require(not any(p.is_symlink() for p in (directory.parent, directory, path)),
             "unsafe_evidence_path")
-    require(not git(root, "ls-files", "--", "output/evidence/tests.json"), "tracked_evidence")
+    require(not git(root, "ls-files", "--", relative_path.replace("\\", "/")), "tracked_evidence")
     try:
-        git(root, "check-ignore", "--quiet", "--", "output/evidence/tests.json")
+        git(root, "check-ignore", "--quiet", "--", relative_path.replace("\\", "/"))
     except subprocess.CalledProcessError:
         raise Blocked("unignored_evidence") from None
     directory.mkdir(parents=True, exist_ok=True)
-    with NamedTemporaryFile("w", dir=directory, delete=False) as stream:
+    return path
+
+
+def save_tests(root, commit, result):
+    path = _prepare_evidence_file(root, "output/evidence/tests.json")
+    with NamedTemporaryFile("w", dir=path.parent, delete=False) as stream:
         json.dump({"commit": commit, "result": result}, stream, sort_keys=True)
+        stream.write("\n")
+    os.replace(stream.name, path)
+
+
+def save_acceptance(root, commit, criteria, result):
+    require(isinstance(criteria, dict) and criteria, "acceptance_criteria_incomplete")
+    require(all(type(key) is str and type(value) is bool for key, value in criteria.items()),
+            "acceptance_criteria_incomplete")
+    path = _prepare_evidence_file(root, "output/evidence/acceptance.json")
+    payload = {"commit": commit, "result": result, "criteria": criteria}
+    with NamedTemporaryFile("w", dir=path.parent, delete=False) as stream:
+        json.dump(payload, stream, sort_keys=True)
         stream.write("\n")
     os.replace(stream.name, path)
 
@@ -150,7 +168,7 @@ def unique_fields(pairs):
     return fields
 
 
-def committed_checklist(root, branch, main, head):
+def committed_checklist(root, branch, main, head, *, require_implementation=True):
     # Use ancestry, not timestamps. A side branch with an independent root
     # could contain implementation that predates the checklist.
     history = git(root, "rev-list", "--parents", f"{main}..{head}").splitlines()
@@ -162,7 +180,8 @@ def committed_checklist(root, branch, main, head):
     files = git(root, "diff-tree", "--no-commit-id", "--no-renames", "--name-only",
                 "-r", "-z", first)
     require(files == path + "\0", "checklist_must_be_first_commit")
-    require(first != head, "implementation_missing")
+    if require_implementation:
+        require(first != head, "implementation_missing")
     edits = git(root, "rev-list", "--full-history", "--simplify-merges",
                 f"{first}..{head}", "--", ":(literal)" + path)
     require(not edits, "checklist_modified")
