@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any, Callable, Sequence
 
 from blender_agent.agents import hierarchical_planning
+from blender_agent.blender.observation import capture_target
 from blender_agent.coordination.contracts import AgentExecutionContext, AgentExecutionResult
 from blender_agent.coordination.coordinator import run_coordinated_tasks
 from blender_agent.planning.providers import MOTORCYCLE_FRONT_WHEEL, motorcycle_front_wheel_plan
@@ -32,6 +33,14 @@ class WheelSimulationState:
         return {"components": self.component_reports}
 
 
+async def _capture_blender_mesh(state: WheelSimulationState, label: str, targets: list[str]):
+    if state.session is None or not targets:
+        return
+    folder = state.run_dir / "captures" / label
+    folder.mkdir(parents=True, exist_ok=True)
+    await capture_target(state.session, targets, folder)
+
+
 class WheelComponentModellingAgent:
     agent_id = "19a-wheel-component"
 
@@ -56,6 +65,10 @@ class WheelComponentModellingAgent:
             request_limits=None,
             report=self._state.modelling_report_stub(),
         )
+        if outcome.get("status") == "success" and task.component in ("tyre", "rim", "hub"):
+            part = self._state.parts.get(task.component)
+            if part is not None and getattr(part, "target", None):
+                await _capture_blender_mesh(self._state, task.component, [part.target])
         return _result_from_modelling_outcome(task.task_id, self.agent_id, outcome)
 
 
@@ -77,6 +90,15 @@ class WheelAssemblyVerificationAgent:
             self._state.session,
             self._state.inventory_mode,
         )
+        if outcome.get("status") == "success":
+            tyre = self._state.parts.get("tyre")
+            rim = self._state.parts.get("rim")
+            if tyre is not None and rim is not None:
+                await _capture_blender_mesh(
+                    self._state,
+                    "assembly",
+                    [tyre.target, rim.target],
+                )
         return _result_from_modelling_outcome(
             task.task_id,
             self.agent_id,
@@ -113,6 +135,12 @@ class WheelBrakeDiscModellingAgent:
             request_limits=None,
             report=self._state.modelling_report_stub(),
         )
+        if outcome.get("status") == "success":
+            for side in ("left", "right"):
+                key = f"brake_disc_{side}"
+                part = self._state.parts.get(key)
+                if part is not None and getattr(part, "target", None):
+                    await _capture_blender_mesh(self._state, key, [part.target])
         return _result_from_modelling_outcome(
             task.task_id,
             self.agent_id,

@@ -12,6 +12,9 @@ This runs the motorcycle front-wheel task graph through the coordinator with
 `SimulatedPlanningProvider` and simulation modelling only (`paid=False` is
 enforced). Mesh work happens in an isolated scene; captures and
 `coordination_report.json` land under `output/multimodal/<run-id>/`.
+Tyre and assembly `look` sheets are taken right after those coordinator tasks
+finish so later meshes do not make the assembly sheet identical to tyre-only
+framing.
 
 Wheel checkpoint resume remains disabled until Blender scene state can be
 restored safely alongside coordination checkpoints.

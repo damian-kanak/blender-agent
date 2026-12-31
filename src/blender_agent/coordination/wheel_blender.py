@@ -67,6 +67,16 @@ async def resolve_deterministic_wheel_plan(
     return prepare_wheel_tasks(tasks)
 
 
+def assembly_capture_targets(state: WheelSimulationState) -> list[str]:
+    """Targets for assembly_fit evidence (tyre and rim), not the full five-mesh stack."""
+    targets: list[str] = []
+    for key in ("tyre", "rim"):
+        part = state.parts.get(key)
+        if part is not None and getattr(part, "target", None):
+            targets.append(part.target)
+    return targets
+
+
 def mesh_capture_targets(state: WheelSimulationState) -> list[tuple[str, str]]:
     targets: list[tuple[str, str]] = []
     for key in MESH_CAPTURE_KEYS:
@@ -84,29 +94,63 @@ async def capture_wheel_blender_evidence(
     """Capture each mesh and a multi-target assembly sheet using targeted look."""
     run_dir.mkdir(parents=True, exist_ok=True)
     captures: dict[str, Any] = {"meshes": {}, "assembly": None}
+
+    def record_folder(label: str, *, targets: list[str], bucket: dict[str, Any] | None = None):
+        folder = run_dir / "captures" / label
+        preview = folder / "angles_0.png"
+        if not preview.is_file():
+            return False
+        entry = {
+            "target": targets[0] if len(targets) == 1 else None,
+            "targets": targets,
+            "previews": [preview.relative_to(run_dir).as_posix()],
+            "caption": (folder / "caption.txt").read_text(encoding="utf-8")
+            if (folder / "caption.txt").is_file()
+            else None,
+        }
+        if bucket is None:
+            captures["meshes"][label] = {
+                "target": entry["target"],
+                "previews": entry["previews"],
+                "caption": entry["caption"],
+            }
+        else:
+            bucket.update({
+                "targets": targets,
+                "previews": entry["previews"],
+                "caption": entry["caption"],
+            })
+        return True
+
     for label, target in mesh_capture_targets(state):
         folder = run_dir / "captures" / label
         folder.mkdir(parents=True, exist_ok=True)
-        paths = await capture_target(session, [target], folder)
-        captures["meshes"][label] = {
-            "target": target,
-            "previews": [path.relative_to(run_dir).as_posix() for path in paths],
-            "caption": (folder / "caption.txt").read_text(encoding="utf-8")
-            if (folder / "caption.txt").is_file()
-            else None,
-        }
-    assembly_targets = [target for _, target in mesh_capture_targets(state)]
+        if not record_folder(label, targets=[target]):
+            paths = await capture_target(session, [target], folder)
+            captures["meshes"][label] = {
+                "target": target,
+                "previews": [path.relative_to(run_dir).as_posix() for path in paths],
+                "caption": (folder / "caption.txt").read_text(encoding="utf-8")
+                if (folder / "caption.txt").is_file()
+                else None,
+            }
+
+    assembly_targets = assembly_capture_targets(state)
+    assembly_bucket: dict[str, Any] = {}
     if len(assembly_targets) >= 2:
         folder = run_dir / "captures" / "assembly"
         folder.mkdir(parents=True, exist_ok=True)
-        paths = await capture_target(session, assembly_targets, folder)
-        captures["assembly"] = {
-            "targets": assembly_targets,
-            "previews": [path.relative_to(run_dir).as_posix() for path in paths],
-            "caption": (folder / "caption.txt").read_text(encoding="utf-8")
-            if (folder / "caption.txt").is_file()
-            else None,
-        }
+        if record_folder("assembly", targets=assembly_targets, bucket=assembly_bucket):
+            captures["assembly"] = assembly_bucket
+        else:
+            paths = await capture_target(session, assembly_targets, folder)
+            captures["assembly"] = {
+                "targets": assembly_targets,
+                "previews": [path.relative_to(run_dir).as_posix() for path in paths],
+                "caption": (folder / "caption.txt").read_text(encoding="utf-8")
+                if (folder / "caption.txt").is_file()
+                else None,
+            }
     return captures
 
 

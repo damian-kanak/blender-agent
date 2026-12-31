@@ -58,10 +58,12 @@ def _monkeypatch_capture(monkeypatch):
         )
         return [path]
 
+    import blender_agent.coordination.wheel_agents as wheel_agents
     import blender_agent.coordination.wheel_blender as wheel_blender
 
     monkeypatch.setattr(hierarchical_planning, "capture_target", capture)
     monkeypatch.setattr(supervised, "capture_target", capture)
+    monkeypatch.setattr(wheel_agents, "capture_target", capture)
     monkeypatch.setattr(wheel_blender, "capture_target", capture)
 
 
@@ -167,7 +169,7 @@ def test_blender_coordinated_run_captures_five_meshes_and_assembly(tmp_path, mon
         "tyre", "rim", "hub", "brake_disc_left", "brake_disc_right",
     }
     assert document["captures"]["assembly"] is not None
-    assert len(document["captures"]["assembly"]["targets"]) == 5
+    assert len(document["captures"]["assembly"]["targets"]) == 2
     assert (tmp_path / "blender-coord" / "coordination_report.json").is_file()
     saved = json.loads(
         (tmp_path / "blender-coord" / "coordination_report.json").read_text(encoding="utf-8"),
