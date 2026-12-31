@@ -78,10 +78,12 @@ def validate_development_task(task: TaskSpec):
         if not isinstance(paths, list) or not paths or not all(isinstance(p, str) for p in paths):
             raise DevelopmentError(f"unsupported_specification:{task.task_id}")
         _positive_int(spec["max_loc_delta"], task.task_id)
-    if component in ("tests", "finish"):
-        command = spec["orchestrator_command"]
-        if command not in ("test", "finish", "status"):
-            raise DevelopmentError(f"unsupported_specification:{task.task_id}")
+    if component == "tests":
+        if spec["orchestrator_command"] != "test":
+            raise DevelopmentError(f"unsupported_orchestrator_command:{task.task_id}")
+    if component == "finish":
+        if spec["orchestrator_command"] != "finish":
+            raise DevelopmentError(f"unsupported_orchestrator_command:{task.task_id}")
     if component == "acceptance":
         for key in ("checklist_path", "evidence_path"):
             if not isinstance(spec[key], str) or not spec[key]:

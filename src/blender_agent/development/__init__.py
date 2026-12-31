@@ -9,6 +9,7 @@ from blender_agent.development.specifications import (
     validate_development_specifications,
     validate_development_task,
 )
+from blender_agent.development.workflow import MANDATORY_STAGE_IDS, validate_mandatory_workflow_stages
 
 __all__ = [
     "DevelopmentError",
@@ -17,4 +18,6 @@ __all__ = [
     "validate_development_plan",
     "validate_development_specifications",
     "validate_development_task",
+    "MANDATORY_STAGE_IDS",
+    "validate_mandatory_workflow_stages",
 ]

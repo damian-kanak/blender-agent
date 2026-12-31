@@ -70,6 +70,16 @@ def test_rejects_wrong_kind_component_pair():
 
 def test_missing_dependency_raises_planning_error():
     tasks = list(standard_development_workflow_plan(BRANCH))
+    scope = tasks[1]
+    tasks[1] = TaskSpec(
+        task_id=scope.task_id,
+        kind=scope.kind,
+        component=scope.component,
+        instruction=scope.instruction,
+        dependencies=scope.dependencies,
+        specification={**scope.specification, "plan_id": "custom-plan"},
+        verification_criteria=scope.verification_criteria,
+    )
     base = tasks[-1]
     tasks[-1] = TaskSpec(
         task_id=base.task_id,
@@ -115,4 +125,58 @@ def test_circular_dependency_raises_planning_error():
         ),
     ]
     with pytest.raises(PlanningError, match="circular_dependency"):
+        validate_development_plan(tasks)
+
+
+def test_rejects_non_test_command_on_tests_task():
+    tasks = list(standard_development_workflow_plan(BRANCH))
+    base = tasks[3]
+    tasks[3] = TaskSpec(
+        task_id=base.task_id,
+        kind=base.kind,
+        component=base.component,
+        instruction=base.instruction,
+        dependencies=base.dependencies,
+        specification={"orchestrator_command": "finish"},
+        verification_criteria=base.verification_criteria,
+    )
+    with pytest.raises(DevelopmentError, match="unsupported_orchestrator_command:run_tests"):
+        validate_development_specifications(tasks)
+
+
+def test_rejects_non_finish_command_on_finish_task():
+    tasks = list(standard_development_workflow_plan(BRANCH))
+    base = tasks[5]
+    tasks[5] = TaskSpec(
+        task_id=base.task_id,
+        kind=base.kind,
+        component=base.component,
+        instruction=base.instruction,
+        dependencies=base.dependencies,
+        specification={"orchestrator_command": "test"},
+        verification_criteria=base.verification_criteria,
+    )
+    with pytest.raises(DevelopmentError, match="unsupported_orchestrator_command:orchestrator_finish"):
+        validate_development_specifications(tasks)
+
+
+def test_rejects_missing_mandatory_stage():
+    tasks = [t for t in standard_development_workflow_plan(BRANCH) if t.task_id != "implement_change"]
+    with pytest.raises(DevelopmentError, match="missing_mandatory_stage:implement_change"):
+        validate_development_plan(tasks)
+
+
+def test_rejects_bypassed_test_stage():
+    tasks = list(standard_development_workflow_plan(BRANCH))
+    base = tasks[4]
+    tasks[4] = TaskSpec(
+        task_id=base.task_id,
+        kind=base.kind,
+        component=base.component,
+        instruction=base.instruction,
+        dependencies=("implement_change",),
+        specification=base.specification,
+        verification_criteria=base.verification_criteria,
+    )
+    with pytest.raises(DevelopmentError, match="workflow_dependency_violation:record_acceptance"):
         validate_development_plan(tasks)
