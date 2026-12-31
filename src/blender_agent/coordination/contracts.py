@@ -18,6 +18,7 @@ class AgentExecutionContext:
 
     run_id: str
     completed: dict[str, AgentExecutionResult] = field(default_factory=dict)
+    verification_feedback: dict[str, Any] | None = None
 
 
 def isolate_execution_result(result: AgentExecutionResult) -> AgentExecutionResult:

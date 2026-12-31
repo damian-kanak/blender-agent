@@ -16,6 +16,7 @@ class TaskSpec:
     component: str | None = None
     specification: dict[str, Any] = field(default_factory=dict)
     verification_criteria: tuple[str, ...] = ()
+    retry_safe: bool = False
 
 
 def validate_task_graph(tasks: list[TaskSpec]) -> list[TaskSpec]:
