@@ -9,8 +9,18 @@ from typing import Any
 from blender_agent.development.worktree_continuity import read_git_snapshot
 
 
+def repository_identity(repo_root: Path) -> str:
+    """Return a resolved Git toplevel path used as the development repository identity."""
+    toplevel = subprocess.check_output(
+        ["git", "rev-parse", "--show-toplevel"],
+        cwd=repo_root,
+        text=True,
+    ).strip()
+    return str(Path(toplevel).resolve())
+
+
 def capture_worktree_snapshot(repo_root: Path) -> dict[str, Any]:
-    """Record branch, HEAD and whether the worktree is clean at a checkpoint boundary."""
+    """Record repository, branch, HEAD and whether the worktree is clean."""
     branch, head = read_git_snapshot(repo_root)
     porcelain = subprocess.check_output(
         ["git", "status", "--porcelain"],
@@ -18,6 +28,7 @@ def capture_worktree_snapshot(repo_root: Path) -> dict[str, Any]:
         text=True,
     )
     return {
+        "repository": repository_identity(repo_root),
         "branch": branch,
         "head": head,
         "dirty": bool(porcelain.strip()),

@@ -8,6 +8,7 @@ from typing import Any, Callable
 from blender_agent.coordination.coordinator import run_coordinated_tasks
 from blender_agent.coordination.contracts import AgentExecutionContext, TaskAgent
 from blender_agent.coordination.models import CoordinationRunReport
+from blender_agent.coordination.recovery import CheckpointRecoveryError
 from blender_agent.development.acceptance_observations import acceptance_observations
 from blender_agent.development.agents import (
     BranchSetupAgent,
@@ -22,6 +23,7 @@ from blender_agent.development.agents.orchestrator_finish import FinishProvider
 from blender_agent.development.agents.scope_planner import ScopePlannerAgent
 from blender_agent.development.checkpoints import worktree_checkpoint_provider
 from blender_agent.development.orchestrator_client import fetch_development_status
+from blender_agent.development.recovery import validate_development_resume
 from blender_agent.development.workflow import MANDATORY_STAGE_IDS
 from blender_agent.development.providers import workflow_task_from_plan, standard_development_workflow_plan
 from blender_agent.development.specifications import DevelopmentError
@@ -310,15 +312,26 @@ async def run_full_development_coordination(
     status_provider: StatusProvider | None = None,
     finish_provider: FinishProvider | None = None,
     checkpoint_dir: Path | None = None,
+    resume: bool = False,
 ) -> CoordinationRunReport:
     """Run the complete eight-agent development workflow under the coordinator (C5.7)."""
     observation_provider = observation_provider or independent_checklist_observation_provider(repo_root)
+    tasks = full_coordination_tasks(branch)
+    if resume:
+        if checkpoint_dir is None:
+            raise CheckpointRecoveryError("checkpoint_missing")
+        validate_development_resume(
+            checkpoint_dir / "checkpoint.json",
+            repo_root=repo_root,
+            tasks=tasks,
+            run_id=run_id,
+        )
     worktree_provider = (
         worktree_checkpoint_provider(repo_root) if checkpoint_dir is not None else None
     )
     return await run_coordinated_tasks(
         run_id=run_id,
-        tasks=full_coordination_tasks(branch),
+        tasks=tasks,
         agents=build_development_agents(
             repo_root,
             patch_provider=patch_provider,
@@ -329,5 +342,5 @@ async def run_full_development_coordination(
         ),
         checkpoint_dir=checkpoint_dir,
         checkpoint_worktree_provider=worktree_provider,
-        resume=False,
+        resume=resume,
     )

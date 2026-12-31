@@ -10,7 +10,7 @@ import pytest
 
 from blender_agent.coordination import coordinator as coordination_coordinator
 from blender_agent.coordination.checkpoints import load_checkpoint
-from blender_agent.development.checkpoints import capture_worktree_snapshot
+from blender_agent.development.checkpoints import capture_worktree_snapshot, repository_identity
 from blender_agent.development.coordination import run_full_development_coordination
 from tests.test_dev_full_coordination import (
     BRANCH,
@@ -28,6 +28,7 @@ def git(root: Path, *args: str) -> str:
 
 
 def assert_worktree_checkpoint(worktree: dict, *, repo: Path, expected_branch: str) -> None:
+    assert worktree["repository"] == repository_identity(repo)
     assert worktree["branch"] == expected_branch
     assert worktree["head"] == git(repo, "rev-parse", "HEAD")
     assert worktree["dirty"] is False
@@ -47,6 +48,7 @@ def test_capture_worktree_snapshot_records_branch_head_and_cleanliness(tmp_path)
     git(root, "commit", "-m", "init")
     snapshot = capture_worktree_snapshot(root)
     assert snapshot == {
+        "repository": repository_identity(root),
         "branch": "experiment-19c-checkpoint",
         "head": git(root, "rev-parse", "HEAD"),
         "dirty": False,
