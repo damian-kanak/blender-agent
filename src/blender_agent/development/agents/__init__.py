@@ -3,6 +3,7 @@ from blender_agent.development.agents.acceptance_writer import RecordAcceptanceA
 from blender_agent.development.agents.branch_setup import BranchSetupAgent
 from blender_agent.development.agents.commit import CommitAgent
 from blender_agent.development.agents.implementer import ImplementerAgent
+from blender_agent.development.agents.scope_planner import ScopePlannerAgent
 from blender_agent.development.agents.test_runner import RunTestsAgent
 
 __all__ = [
@@ -11,4 +12,5 @@ __all__ = [
     "ImplementerAgent",
     "RecordAcceptanceAgent",
     "RunTestsAgent",
+    "ScopePlannerAgent",
 ]
