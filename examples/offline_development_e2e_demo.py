@@ -48,6 +48,14 @@ TOOLS = REPO_ROOT / "tools"
 DEMO_BRANCH = "experiment-19c-offline-e2e"
 SIMULATED_PR_NUMBER = 42
 SIMULATED_PR_URL = "https://github.com/example.test/blender-agent/pull/42"
+_GIT_ENV_KEYS = (
+    "GIT_AUTHOR_NAME",
+    "GIT_AUTHOR_EMAIL",
+    "GIT_COMMITTER_NAME",
+    "GIT_COMMITTER_EMAIL",
+    "GIT_CONFIG_GLOBAL",
+)
+_ISOLATED_ENV_KEYS = (*_GIT_ENV_KEYS, "PATH")
 
 
 class WorkflowInterrupted(Exception):
@@ -58,35 +66,34 @@ def git(root: Path, *args: str) -> str:
     return subprocess.check_output(["git", *args], cwd=root, text=True).strip()
 
 
+def _restore_environ(backup: dict[str, str | None]) -> None:
+    for key, value in backup.items():
+        if value is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = value
+
+
 @contextmanager
-def git_fixture_env():
-    backup = {
-        key: os.environ.get(key)
-        for key in (
-            "GIT_AUTHOR_NAME",
-            "GIT_AUTHOR_EMAIL",
-            "GIT_COMMITTER_NAME",
-            "GIT_COMMITTER_EMAIL",
-            "GIT_CONFIG_GLOBAL",
-        )
-    }
+def isolated_demo_environment(*, gh_bin_dir: Path | None = None):
+    """Apply disposable-demo Git settings and optional ``gh`` stub; restore on exit."""
+    backup = {key: os.environ.get(key) for key in _ISOLATED_ENV_KEYS}
     os.environ["GIT_AUTHOR_NAME"] = "OfflineE2E"
     os.environ["GIT_AUTHOR_EMAIL"] = "offline-e2e@example.org"
     os.environ["GIT_COMMITTER_NAME"] = "OfflineE2E"
     os.environ["GIT_COMMITTER_EMAIL"] = "offline-e2e@example.org"
     os.environ["GIT_CONFIG_GLOBAL"] = os.devnull
+    if gh_bin_dir is not None:
+        write_simulated_gh_stub(gh_bin_dir)
+        os.environ["PATH"] = str(gh_bin_dir) + os.pathsep + os.environ.get("PATH", "")
     try:
         yield
     finally:
-        for key, value in backup.items():
-            if value is None:
-                os.environ.pop(key, None)
-            else:
-                os.environ[key] = value
+        _restore_environ(backup)
 
 
-def install_simulated_gh(bin_dir: Path) -> None:
-    """Install a local ``gh`` stub on PATH (PR list JSON tracks repo HEAD)."""
+def write_simulated_gh_stub(bin_dir: Path) -> None:
+    """Write a local ``gh`` stub executable (does not modify ``PATH``)."""
     bin_dir.mkdir(parents=True, exist_ok=True)
     gh = bin_dir / "gh"
     pr_row_template = (
@@ -106,7 +113,6 @@ def install_simulated_gh(bin_dir: Path) -> None:
         encoding="utf-8",
     )
     gh.chmod(0o755)
-    os.environ["PATH"] = str(bin_dir) + os.pathsep + os.environ.get("PATH", "")
 
 
 def sync_origin_branch(repo_root: Path) -> None:
@@ -130,44 +136,44 @@ def app_patch() -> str:
     )
 
 
-def create_disposable_coordination_repo(parent: Path, *, gh_bin_dir: Path | None = None) -> Path:
-    """Create a miniature experiment repo with bare origin and orchestrator ``tools/`` symlink."""
-    if gh_bin_dir is not None:
-        install_simulated_gh(gh_bin_dir)
+def create_disposable_coordination_repo(parent: Path) -> Path:
+    """Create a miniature experiment repo with bare origin and orchestrator ``tools/`` symlink.
+
+    Call inside :func:`isolated_demo_environment` so Git identity and optional ``gh`` stub apply.
+    """
     root = parent / "project"
-    with git_fixture_env():
-        root.mkdir(parents=True, exist_ok=True)
-        git(root, "init", "-b", "main")
-        git(root, "init", "--bare", str(parent / "origin"))
-        git(root, "remote", "add", "origin", str(parent / "origin"))
-        (root / "tools").symlink_to(TOOLS, target_is_directory=True)
-        (root / ".gitignore").write_text("output/\n__pycache__/\n.pytest_cache/\n")
-        (root / "test_app_output.py").write_text(
-            "import subprocess\n"
-            "import sys\n"
-            "from pathlib import Path\n\n\n"
-            "def test_app_prints_expected_line():\n"
-            "    out = subprocess.check_output([sys.executable, 'src/app.py'], cwd=Path(__file__).resolve().parent, text=True)\n"
-            "    assert out.strip() == 'world'\n",
-            encoding="utf-8",
-        )
-        src = root / "src"
-        src.mkdir()
-        (src / "app.py").write_text("print('hello')\n", encoding="utf-8")
-        git(root, "add", ".")
-        git(root, "commit", "-m", "base")
-        git(root, "push", "-u", "origin", "main")
-        git(root, "switch", "-c", DEMO_BRANCH)
-        checklist = root / f"docs/acceptance/{DEMO_BRANCH}.json"
-        checklist.parent.mkdir(parents=True)
-        checklist.write_text(
-            json.dumps({"modelling_experiment": False, "criteria": ["partial workflow ok"]}) + "\n",
-            encoding="utf-8",
-        )
-        git(root, "add", checklist)
-        git(root, "commit", "-m", "Define experiment acceptance criteria")
-        git(root, "commit", "--allow-empty", "-m", "implementation placeholder")
-        sync_origin_branch(root)
+    root.mkdir(parents=True, exist_ok=True)
+    git(root, "init", "-b", "main")
+    git(root, "init", "--bare", str(parent / "origin"))
+    git(root, "remote", "add", "origin", str(parent / "origin"))
+    (root / "tools").symlink_to(TOOLS, target_is_directory=True)
+    (root / ".gitignore").write_text("output/\n__pycache__/\n.pytest_cache/\n")
+    (root / "test_app_output.py").write_text(
+        "import subprocess\n"
+        "import sys\n"
+        "from pathlib import Path\n\n\n"
+        "def test_app_prints_expected_line():\n"
+        "    out = subprocess.check_output([sys.executable, 'src/app.py'], cwd=Path(__file__).resolve().parent, text=True)\n"
+        "    assert out.strip() == 'world'\n",
+        encoding="utf-8",
+    )
+    src = root / "src"
+    src.mkdir()
+    (src / "app.py").write_text("print('hello')\n", encoding="utf-8")
+    git(root, "add", ".")
+    git(root, "commit", "-m", "base")
+    git(root, "push", "-u", "origin", "main")
+    git(root, "switch", "-c", DEMO_BRANCH)
+    checklist = root / f"docs/acceptance/{DEMO_BRANCH}.json"
+    checklist.parent.mkdir(parents=True)
+    checklist.write_text(
+        json.dumps({"modelling_experiment": False, "criteria": ["partial workflow ok"]}) + "\n",
+        encoding="utf-8",
+    )
+    git(root, "add", checklist)
+    git(root, "commit", "-m", "Define experiment acceptance criteria")
+    git(root, "commit", "--allow-empty", "-m", "implementation placeholder")
+    sync_origin_branch(root)
     return root
 
 
@@ -372,8 +378,8 @@ def run_demo(
 
     gh_bin = parent / "bin"
     recovery_demo: dict[str, Any] | None = None
-    with git_fixture_env():
-        repo_root = create_disposable_coordination_repo(parent, gh_bin_dir=gh_bin)
+    with isolated_demo_environment(gh_bin_dir=gh_bin):
+        repo_root = create_disposable_coordination_repo(parent)
 
         report = run_full_workflow(repo_root)
         if report.status != "success":
@@ -381,14 +387,12 @@ def run_demo(
 
         if with_recovery:
             recovery_parent = Path(tempfile.mkdtemp(prefix="offline-dev-e2e-recovery-"))
-            recovery_repo = create_disposable_coordination_repo(
-                recovery_parent,
-                gh_bin_dir=recovery_parent / "bin",
-            )
-            recovery_demo = run_recovery_demo(
-                recovery_repo,
-                recovery_parent / "checkpoints",
-            )
+            with isolated_demo_environment(gh_bin_dir=recovery_parent / "bin"):
+                recovery_repo = create_disposable_coordination_repo(recovery_parent)
+                recovery_demo = run_recovery_demo(
+                    recovery_repo,
+                    recovery_parent / "checkpoints",
+                )
             if recovery_demo["final_status"] != "success":
                 raise SystemExit("recovery demo did not complete successfully")
 
@@ -397,6 +401,7 @@ def run_demo(
             write_report.parent.mkdir(parents=True, exist_ok=True)
             write_report.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         repo_report = repo_root / "output" / "offline_development_e2e_report.json"
+        repo_report.parent.mkdir(parents=True, exist_ok=True)
         repo_report.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         return document
 
