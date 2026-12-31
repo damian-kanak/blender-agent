@@ -21,7 +21,7 @@ from blender_agent.coordination.contracts import (
     isolate_execution_result,
 )
 from blender_agent.planning.task_graph import TaskSpec, validate_task_graph
-from blender_agent.coordination.checkpoints import atomic_write_json
+from blender_agent.coordination.checkpoints import atomic_write_json, normalize_json_compatible
 from blender_agent.coordination.models import (
     CoordinatedTaskAttempt,
     CoordinatedTaskOutcome,
@@ -92,7 +92,7 @@ def write_execution_checkpoint(
         "run_id": report.run_id,
         "status": report.status,
         "execution_order": list(report.execution_order),
-        "plan": report.plan_fingerprint,
+        "plan": normalize_json_compatible(report.plan_fingerprint),
         "outcomes": outcomes,
         "completed": {key: _result_payload(value) for key, value in completed.items()},
         "event": {"kind": event, "task_id": task_id, "attempt_index": attempt_index},

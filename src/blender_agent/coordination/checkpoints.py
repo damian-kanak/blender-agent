@@ -7,6 +7,17 @@ from pathlib import Path
 from typing import Any
 
 
+def normalize_json_compatible(value: Any) -> Any:
+    """Recursively coerce values to forms that match JSON load (tuples become lists)."""
+    if isinstance(value, dict):
+        return {str(key): normalize_json_compatible(item) for key, item in value.items()}
+    if isinstance(value, tuple):
+        return [normalize_json_compatible(item) for item in value]
+    if isinstance(value, list):
+        return [normalize_json_compatible(item) for item in value]
+    return value
+
+
 def atomic_write_json(path: Path, payload: dict[str, Any]):
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + ".tmp")
@@ -19,4 +30,7 @@ def atomic_write_json(path: Path, payload: dict[str, Any]):
 
 
 def load_checkpoint(path: Path) -> dict[str, Any]:
-    return json.loads(path.read_text(encoding="utf-8"))
+    loaded = json.loads(path.read_text(encoding="utf-8"))
+    if isinstance(loaded.get("plan"), list):
+        loaded["plan"] = normalize_json_compatible(loaded["plan"])
+    return loaded

@@ -4,11 +4,20 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from blender_agent.coordination.checkpoints import load_checkpoint
+from blender_agent.coordination.checkpoints import load_checkpoint, normalize_json_compatible
 from blender_agent.coordination.contracts import AgentExecutionResult
 from blender_agent.coordination.models import CoordinatedTaskAttempt, CoordinatedTaskOutcome
 from blender_agent.planning.task_graph import TaskSpec, validate_task_graph
 
+KNOWN_CHECKPOINT_EVENT_KINDS = frozenset({
+    "before_attempt",
+    "after_attempt",
+    "run_started",
+    "task_skipped",
+    "task_failed",
+    "task_complete",
+    "run_complete",
+})
 INTERRUPTED_EVENT_KINDS = frozenset({"before_attempt", "after_attempt", "run_started"})
 
 
@@ -18,7 +27,7 @@ class CheckpointRecoveryError(ValueError):
 
 def build_plan_fingerprint(tasks: list[TaskSpec]) -> list[dict[str, Any]]:
     ordered = validate_task_graph(tasks)
-    return [_task_plan_entry(task) for task in ordered]
+    return normalize_json_compatible([_task_plan_entry(task) for task in ordered])
 
 
 def _task_plan_entry(task: TaskSpec) -> dict[str, Any]:
@@ -72,9 +81,12 @@ def validate_checkpoint_for_resume(saved: dict[str, Any], *, tasks: list[TaskSpe
     if saved.get("run_id") != run_id:
         raise CheckpointRecoveryError("run_id_mismatch")
     expected_plan = build_plan_fingerprint(tasks)
-    if saved.get("plan") != expected_plan:
+    saved_plan = normalize_json_compatible(saved.get("plan"))
+    if saved_plan != expected_plan:
         raise CheckpointRecoveryError("plan_mismatch")
     event_kind = (saved.get("event") or {}).get("kind")
+    if event_kind not in KNOWN_CHECKPOINT_EVENT_KINDS:
+        raise CheckpointRecoveryError("unknown_checkpoint_event")
     if event_kind == "run_complete":
         raise CheckpointRecoveryError("run_already_complete")
     if event_kind in INTERRUPTED_EVENT_KINDS:

@@ -5,8 +5,15 @@ import pytest
 
 from blender_agent.coordination import coordinator as coordination_coordinator
 from blender_agent.coordination.coordinator import run_coordinated_tasks
-from blender_agent.coordination.recovery import CheckpointRecoveryError
+from blender_agent.coordination.checkpoints import atomic_write_json, load_checkpoint
+from blender_agent.coordination.recovery import (
+    CheckpointRecoveryError,
+    build_plan_fingerprint,
+    validate_checkpoint_for_resume,
+)
+from blender_agent.planning.providers import MOTORCYCLE_FRONT_WHEEL, motorcycle_front_wheel_plan
 from blender_agent.planning.task_graph import TaskSpec
+from tests.test_task_coordination import RecordingAgent
 from tests.test_bounded_corrections import (
     CorrectingAgent,
     RejectUnlessFixedVerifier,
@@ -155,6 +162,69 @@ def test_resume_rejects_interrupted_attempt_checkpoint(tmp_path, monkeypatch):
             checkpoint_dir=checkpoint_dir,
             resume=True,
         ))
+
+
+def test_wheel_plan_fingerprint_matches_after_json_roundtrip(tmp_path):
+    tasks = motorcycle_front_wheel_plan(MOTORCYCLE_FRONT_WHEEL)
+    fingerprint = build_plan_fingerprint(tasks)
+    path = tmp_path / "checkpoint.json"
+    atomic_write_json(path, {"plan": fingerprint})
+    loaded = load_checkpoint(path)
+    validate_checkpoint_for_resume(
+        {
+            "run_id": "wheel-run",
+            "plan": loaded["plan"],
+            "event": {"kind": "task_complete", "task_id": "tyre"},
+            "outcomes": {},
+        },
+        tasks=tasks,
+        run_id="wheel-run",
+    )
+
+
+def test_resume_skips_completed_wheel_plan_tasks(tmp_path, monkeypatch):
+    checkpoint_dir = tmp_path / "wheel-resume"
+    tasks = motorcycle_front_wheel_plan(MOTORCYCLE_FRONT_WHEEL)
+    recorder = RecordingAgent()
+    monkeypatch.setattr(
+        coordination_coordinator,
+        "write_execution_checkpoint",
+        interrupt_after_task_complete("tyre"),
+    )
+
+    with pytest.raises(RunInterrupted):
+        asyncio.run(run_coordinated_tasks(
+            run_id="wheel-resume",
+            tasks=tasks,
+            agents=[recorder],
+            checkpoint_dir=checkpoint_dir,
+        ))
+
+    report = asyncio.run(run_coordinated_tasks(
+        run_id="wheel-resume",
+        tasks=motorcycle_front_wheel_plan(MOTORCYCLE_FRONT_WHEEL),
+        agents=[recorder],
+        checkpoint_dir=checkpoint_dir,
+        resume=True,
+    ))
+    assert report.status == "success"
+    assert recorder.call_order == ["tyre", "rim", "assembly_fit", "hub", "brake_discs"]
+    assert recorder.call_order.count("tyre") == 1
+
+
+def test_resume_rejects_unknown_checkpoint_event():
+    tasks = retry_safe_chain()
+    with pytest.raises(CheckpointRecoveryError, match="unknown_checkpoint_event"):
+        validate_checkpoint_for_resume(
+            {
+                "run_id": "evt",
+                "plan": build_plan_fingerprint(tasks),
+                "event": {"kind": "future_event"},
+                "outcomes": {},
+            },
+            tasks=tasks,
+            run_id="evt",
+        )
 
 
 def test_fresh_run_rejects_existing_checkpoint_without_resume(tmp_path, monkeypatch):
