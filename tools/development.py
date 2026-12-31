@@ -150,7 +150,7 @@ def unique_fields(pairs):
     return fields
 
 
-def committed_checklist(root, branch, main, head):
+def committed_checklist(root, branch, main, head, *, require_implementation=True):
     # Use ancestry, not timestamps. A side branch with an independent root
     # could contain implementation that predates the checklist.
     history = git(root, "rev-list", "--parents", f"{main}..{head}").splitlines()
@@ -162,7 +162,8 @@ def committed_checklist(root, branch, main, head):
     files = git(root, "diff-tree", "--no-commit-id", "--no-renames", "--name-only",
                 "-r", "-z", first)
     require(files == path + "\0", "checklist_must_be_first_commit")
-    require(first != head, "implementation_missing")
+    if require_implementation:
+        require(first != head, "implementation_missing")
     edits = git(root, "rev-list", "--full-history", "--simplify-merges",
                 f"{first}..{head}", "--", ":(literal)" + path)
     require(not edits, "checklist_modified")

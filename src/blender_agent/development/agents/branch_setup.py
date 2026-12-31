@@ -14,6 +14,13 @@ StatusProvider = Callable[..., dict[str, Any]]
 ChecklistVerifier = Callable[..., dict[str, Any]]
 MainResolver = Callable[[Path], str]
 
+_WORKTREE_BLOCKERS = frozenset({
+    "dirty_worktree",
+    "worktree_status_unknown",
+    "worktree_head_mismatch",
+    "multiple_worktrees",
+})
+
 
 class BranchSetupAgent:
     agent_id = "dev-branch-setup"
@@ -54,11 +61,15 @@ class BranchSetupAgent:
         if branch != expected_branch:
             return _failed(task, "branch_mismatch", outputs={"expected": expected_branch, "actual": branch})
 
-        if state.get("dirty"):
+        dirty = state.get("dirty")
+        issues = list(state.get("issues") or [])
+        if dirty is None:
+            return _failed(task, "worktree_status_unknown")
+        if dirty:
             return _failed(task, "dirty_worktree", outputs={"dirty": True})
-        issues = state.get("issues") or []
-        if "dirty_worktree" in issues:
-            return _failed(task, "dirty_worktree", outputs={"dirty": True})
+        for issue in issues:
+            if issue in _WORKTREE_BLOCKERS:
+                return _failed(task, issue)
 
         head = state.get("commit")
         if not isinstance(head, str) or not head:
@@ -96,9 +107,13 @@ class BranchSetupAgent:
 
     @staticmethod
     def _default_main_ref(repo_root: Path) -> str:
-        from blender_agent.development.checklist import _git
+        import subprocess
 
-        return _git(repo_root, "rev-parse", "origin/main")
+        return subprocess.check_output(
+            ["git", "rev-parse", "origin/main"],
+            cwd=repo_root,
+            text=True,
+        ).strip()
 
 
 def _failed(

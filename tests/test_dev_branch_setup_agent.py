@@ -69,6 +69,21 @@ def test_branch_setup_rejects_wrong_branch(tmp_path: Path):
     assert result.reason == "branch_mismatch"
 
 
+def test_branch_setup_rejects_unknown_worktree_status(tmp_path: Path):
+    agent = BranchSetupAgent(
+        tmp_path,
+        status_provider=lambda **kwargs: {
+            "status": "ok",
+            "after": {"branch": BRANCH, "commit": HEAD, "dirty": None, "issues": []},
+        },
+        checklist_verifier=lambda *a, **k: {"checklist_commit": "x", "criteria": [], "checklist_path": CHECKLIST},
+        main_resolver=lambda _root: MAIN,
+    )
+    result = asyncio.run(invoke_task_agent(agent, branch_task(), AgentExecutionContext("r")))
+    assert result.status == "failed"
+    assert result.reason == "worktree_status_unknown"
+
+
 def test_branch_setup_rejects_dirty_worktree(tmp_path: Path):
     agent = BranchSetupAgent(
         tmp_path,
