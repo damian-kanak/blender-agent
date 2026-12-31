@@ -33,6 +33,7 @@ Tasks are `TaskSpec` nodes (same graph validation as 19B) with development-speci
 | `setup` | `branch` | Ensure checklist commit order, clean worktree snapshot in outputs. |
 | `plan` | `scope` | Emit or validate a bounded task list for the change (JSON plan doc, not live model calls in offline mode). |
 | `implement` | `code` | Apply a scoped edit plan (patch application or scripted stub in tests). |
+| `commit` | `git` | Commit only verified implementer-produced files; never push or merge. |
 | `verify` | `tests` | Run `python tools/development.py test` or targeted pytest; surface `details` JSON. |
 | `verify` | `acceptance` | Map checklist strings to pass/fail and write `output/evidence/acceptance.json`. |
 | `orchestrate` | `finish` | Call `development.py finish` when prior gates pass; never merge. |
@@ -56,6 +57,7 @@ orchestrator CLI.
 | `dev-branch-setup` | `setup` / `branch` | Confirm branch name, checklist ancestry, clean tree via inspector | `branch`, `checklist_path`, `dirty` |
 | `dev-scope-planner` | `plan` / `scope` | Load or validate a frozen development plan JSON for the experiment | `task_ids`, `plan_fingerprint` |
 | `dev-implementer` | `implement` / `code` | Apply a pre-approved change set (offline: fixture patch or no-op harness) | `files_touched`, `diff_stat` |
+| `dev-commit` | `commit` / `git` | Commit verified implementer files after HEAD, path and checklist checks | `commit`, `files_committed`, `previous_head` |
 | `dev-test-runner` | `verify` / `tests` | Run `development.py test`; fail on non-zero exit | `exit_code`, `pytest_summary`, `tests_evidence_commit` |
 | `dev-acceptance-writer` | `verify` / `acceptance` | Verify criteria against observed results; write acceptance JSON | `criteria`, `acceptance_commit` |
 | `dev-orchestrator-finish` | `orchestrate` / `finish` | Run `development.py finish`; require `awaiting_approval` or `ok` | `finish_status`, `pr_number` |
@@ -91,7 +93,7 @@ acceptance evidence is `current`.
 | **C1** | Design | This document + acceptance checklist only. |
 | **C2** | Task model | `development` package: `DevTaskSpec` helpers, graph validation, deterministic plan provider, spec validation before mutation. |
 | **C3** | Agents (read-only) | TaskAgents for branch setup, test runner, acceptance writer calling orchestrator read-only / `test` only. |
-| **C4** | Agents (mutate) | Implementer agent with fixture patch; still offline. |
+| **C4** | Agents (mutate) | Implementer agent with fixture patch; commit agent for verified local commits; still offline. |
 | **C5** | Coordinator wiring | `run_coordinated_development()` composing agents + verifiers; coordination report JSON. |
 | **C6** | Checkpoints | Dev checkpoints + resume policy (stricter than modelling; refuse resume on dirty worktree). |
 | **C7** | E2E offline demo | Example script + regression test mirroring a miniature experiment branch workflow. |
