@@ -1,6 +1,7 @@
 """Execution contracts for coordination agents working on TaskSpec work units."""
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
 
@@ -13,10 +14,21 @@ class AgentContractError(ValueError):
 
 @dataclass(frozen=True)
 class AgentExecutionContext:
-    """Minimal per-run context passed into agents; the coordinator will extend this later."""
+    """Per-task view of upstream work; completed holds only declared dependency results."""
 
     run_id: str
     completed: dict[str, AgentExecutionResult] = field(default_factory=dict)
+
+
+def isolate_execution_result(result: AgentExecutionResult) -> AgentExecutionResult:
+    """Return a detached snapshot so coordinator state cannot be mutated through outputs."""
+    return AgentExecutionResult(
+        task_id=result.task_id,
+        status=result.status,
+        agent_id=result.agent_id,
+        reason=result.reason,
+        outputs=copy.deepcopy(result.outputs),
+    )
 
 
 @dataclass(frozen=True)

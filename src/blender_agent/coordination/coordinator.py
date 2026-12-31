@@ -10,6 +10,7 @@ from blender_agent.coordination.contracts import (
     AgentExecutionResult,
     TaskAgent,
     invoke_task_agent,
+    isolate_execution_result,
 )
 from blender_agent.planning.task_graph import TaskSpec, validate_task_graph
 
@@ -29,6 +30,20 @@ class CoordinationRunReport:
     status: str
     execution_order: list[str] = field(default_factory=list)
     outcomes: dict[str, CoordinatedTaskOutcome] = field(default_factory=dict)
+
+
+def dependency_context(
+    run_id: str,
+    task: TaskSpec,
+    completed: dict[str, AgentExecutionResult],
+) -> AgentExecutionContext:
+    """Expose only declared upstream results, each as an isolated snapshot."""
+    isolated = {
+        dep: isolate_execution_result(completed[dep])
+        for dep in task.dependencies
+        if dep in completed
+    }
+    return AgentExecutionContext(run_id=run_id, completed=isolated)
 
 
 def select_task_agent(agents: Sequence[TaskAgent], task: TaskSpec) -> TaskAgent:
@@ -69,17 +84,18 @@ async def run_coordinated_tasks(
             continue
 
         agent = select_task_agent(agents, task)
-        context = AgentExecutionContext(run_id=run_id, completed=dict(completed))
+        context = dependency_context(run_id, task, completed)
         result = await invoke_task_agent(agent, task, context)
-        status = result.status
+        stored = isolate_execution_result(result)
+        status = stored.status
         report.outcomes[task.task_id] = CoordinatedTaskOutcome(
             task_id=task.task_id,
             status=status,
-            reason=result.reason,
-            result=result,
+            reason=stored.reason,
+            result=stored,
         )
         if status == "success":
-            completed[task.task_id] = result
+            completed[task.task_id] = stored
         elif status == "failed":
             report.status = "failed"
 
