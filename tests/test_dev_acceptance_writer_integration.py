@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from blender_agent.coordination.contracts import AgentExecutionContext, invoke_task_agent
+from blender_agent.development.acceptance_observations import acceptance_observations
 from blender_agent.development.agents.acceptance_writer import RecordAcceptanceAgent
 from blender_agent.development.providers import standard_development_workflow_plan
 
@@ -68,11 +69,14 @@ def test_acceptance_writer_creates_current_evidence_in_git_repo(dev_repo):
     head = git(repo, "rev-parse", "HEAD")
     task = standard_development_workflow_plan(branch)[4]
     observed = {name: True for name in criteria}
-    agent = RecordAcceptanceAgent(repo)
+    agent = RecordAcceptanceAgent(
+        repo,
+        observation_provider=lambda task, ctx: acceptance_observations(commit=head, criteria=observed),
+    )
     result = asyncio.run(invoke_task_agent(
         agent,
         task,
-        AgentExecutionContext("integration", verification_feedback={"observed_criteria": observed}),
+        AgentExecutionContext("integration"),
     ))
     assert result.status == "success"
     assert result.outputs["head"] == head
@@ -81,3 +85,22 @@ def test_acceptance_writer_creates_current_evidence_in_git_repo(dev_repo):
     assert evidence["commit"] == head
     assert evidence["result"] == "passed"
     assert evidence["criteria"] == observed
+
+
+def test_stale_observations_do_not_write_passing_acceptance_evidence(dev_repo):
+    repo, branch, criteria = dev_repo
+    test_report = invoke_test(repo)
+    assert test_report["status"] == "ok"
+    head = git(repo, "rev-parse", "HEAD")
+    stale = git(repo, "rev-parse", "HEAD~1")
+    task = standard_development_workflow_plan(branch)[4]
+    observed = {name: True for name in criteria}
+    agent = RecordAcceptanceAgent(
+        repo,
+        observation_provider=lambda task, ctx: acceptance_observations(commit=stale, criteria=observed),
+    )
+    result = asyncio.run(invoke_task_agent(agent, task, AgentExecutionContext("integration-stale")))
+    assert result.status == "failed"
+    assert result.reason == "observations_stale"
+    evidence_path = repo / "output/evidence/acceptance.json"
+    assert not evidence_path.exists()

@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from blender_agent.coordination.contracts import AgentExecutionContext, AgentExecutionResult
+from blender_agent.development.acceptance_observations import validate_acceptance_observations
 from blender_agent.development.checklist import verify_checklist_ancestry
 from blender_agent.development.evidence import verify_recorded_acceptance, write_acceptance_evidence
 from blender_agent.development.orchestrator_client import fetch_development_status
@@ -12,7 +13,7 @@ from blender_agent.development.specifications import DevelopmentError, validate_
 from blender_agent.planning.task_graph import TaskSpec
 
 StatusProvider = Callable[..., dict[str, Any]]
-ObservationProvider = Callable[[TaskSpec, AgentExecutionContext], dict[str, bool]]
+ObservationProvider = Callable[[TaskSpec, AgentExecutionContext], Any]
 MainResolver = Callable[[Path], str]
 
 _WORKTREE_BLOCKERS = frozenset({
@@ -41,7 +42,7 @@ class RecordAcceptanceAgent:
         )
         self._checklist_verifier = checklist_verifier or verify_checklist_ancestry
         self._main_resolver = main_resolver or self._default_main_ref
-        self._observation_provider = observation_provider or _default_observation_provider
+        self._observation_provider = observation_provider or _missing_observation_provider
 
     def supports(self, task: TaskSpec) -> bool:
         return task.kind == "verify" and task.component == "acceptance"
@@ -84,11 +85,13 @@ class RecordAcceptanceAgent:
         except DevelopmentError as error:
             return _failed(task, str(error))
 
-        observation_reason = _validate_observations(criteria_names, observed)
+        criteria_record, observation_reason = validate_acceptance_observations(
+            criteria_names,
+            head,
+            observed,
+        )
         if observation_reason is not None:
             return _failed(task, observation_reason, outputs={"criteria": criteria_names})
-
-        criteria_record = {name: observed[name] for name in criteria_names}
 
         try:
             write_acceptance_evidence(
@@ -145,28 +148,8 @@ class RecordAcceptanceAgent:
         ).strip()
 
 
-def _default_observation_provider(task: TaskSpec, context: AgentExecutionContext) -> dict[str, bool]:
-    feedback = context.verification_feedback
-    if not isinstance(feedback, dict):
-        raise DevelopmentError("observed_criteria_missing")
-    observed = feedback.get("observed_criteria")
-    if not isinstance(observed, dict):
-        raise DevelopmentError("observed_criteria_missing")
-    return observed
-
-
-def _validate_observations(criteria_names: list[str], observed: dict[str, bool]) -> str | None:
-    expected = frozenset(criteria_names)
-    actual = frozenset(observed)
-    if actual != expected:
-        return "acceptance_criteria_incomplete"
-    for name in criteria_names:
-        value = observed[name]
-        if type(value) is not bool:
-            return "acceptance_criteria_incomplete"
-        if not value:
-            return "acceptance_verification_failed"
-    return None
+def _missing_observation_provider(task: TaskSpec, context: AgentExecutionContext) -> Any:
+    raise DevelopmentError("observation_provider_required")
 
 
 def _snapshot_repo(
