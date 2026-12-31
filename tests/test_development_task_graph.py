@@ -10,6 +10,12 @@ from blender_agent.development import (
     validate_development_plan,
     validate_development_specifications,
 )
+from blender_agent.development.providers import (
+    COMMIT_FILES_BINDING,
+    COMMIT_HEAD_BINDING,
+    COMMIT_TASK_ID,
+    IMPLEMENTER_TASK_ID,
+)
 from blender_agent.planning.task_graph import PlanningError, TaskSpec, validate_task_graph
 
 BRANCH = "experiment-19c-development-coordination"
@@ -21,12 +27,20 @@ def test_standard_plan_is_valid_and_ordered():
     assert [t.task_id for t in ordered] == [
         "branch_setup",
         "scope_plan",
-        "implement_change",
+        IMPLEMENTER_TASK_ID,
+        COMMIT_TASK_ID,
         "run_tests",
         "record_acceptance",
         "orchestrator_finish",
         "pr_handoff",
     ]
+    commit = next(task for task in ordered if task.task_id == COMMIT_TASK_ID)
+    assert commit.specification == {
+        "expected_head": COMMIT_HEAD_BINDING,
+        "expected_files": [COMMIT_FILES_BINDING],
+        "commit_message": "Record verified development changes",
+        "implementer_task_id": IMPLEMENTER_TASK_ID,
+    }
     assert ordered[0].kind == "setup" and ordered[0].component == "branch"
 
 
@@ -120,7 +134,7 @@ def test_circular_dependency_raises_planning_error():
 
 def test_rejects_non_test_command_on_tests_task():
     tasks = list(standard_development_workflow_plan(BRANCH))
-    base = tasks[3]
+    base = tasks[4]
     tasks[3] = TaskSpec(
         task_id=base.task_id,
         kind=base.kind,
@@ -136,7 +150,7 @@ def test_rejects_non_test_command_on_tests_task():
 
 def test_rejects_non_finish_command_on_finish_task():
     tasks = list(standard_development_workflow_plan(BRANCH))
-    base = tasks[5]
+    base = tasks[6]
     tasks[5] = TaskSpec(
         task_id=base.task_id,
         kind=base.kind,
@@ -172,15 +186,37 @@ def test_rejects_changed_plan_id():
         validate_development_plan(tasks)
 
 
+def test_rejects_bypassed_commit_stage():
+    tasks = list(standard_development_workflow_plan(BRANCH))
+    tests = next(task for task in tasks if task.task_id == "run_tests")
+    replaced = [task if task.task_id != "run_tests" else TaskSpec(
+        task_id=tests.task_id,
+        kind=tests.kind,
+        component=tests.component,
+        instruction=tests.instruction,
+        dependencies=(IMPLEMENTER_TASK_ID,),
+        specification=tests.specification,
+        verification_criteria=tests.verification_criteria,
+    ) for task in tasks]
+    with pytest.raises(DevelopmentError, match="workflow_dependency_violation:run_tests"):
+        validate_development_plan(replaced)
+
+
+def test_rejects_missing_commit_stage():
+    tasks = [task for task in standard_development_workflow_plan(BRANCH) if task.task_id != COMMIT_TASK_ID]
+    with pytest.raises(DevelopmentError, match=f"missing_mandatory_stage:{COMMIT_TASK_ID}"):
+        validate_development_plan(tasks)
+
+
 def test_rejects_bypassed_test_stage():
     tasks = list(standard_development_workflow_plan(BRANCH))
-    base = tasks[4]
-    tasks[4] = TaskSpec(
+    base = tasks[5]
+    tasks[5] = TaskSpec(
         task_id=base.task_id,
         kind=base.kind,
         component=base.component,
         instruction=base.instruction,
-        dependencies=("implement_change",),
+        dependencies=(COMMIT_TASK_ID,),
         specification=base.specification,
         verification_criteria=base.verification_criteria,
     )

@@ -39,8 +39,9 @@ Tasks are `TaskSpec` nodes (same graph validation as 19B) with development-speci
 | `orchestrate` | `finish` | Call `development.py finish` when prior gates pass; never merge. |
 | `handoff` | `pr` | Record PR URL, tested SHA, blockers from inspector JSON for human merge. |
 
-Dependencies encode real workflow order (e.g. implement → tests → acceptance →
-finish → handoff). Skipped tasks follow 19B rules when a prerequisite fails.
+Dependencies encode real workflow order (e.g. implement → commit → tests →
+acceptance → finish → handoff). Skipped tasks follow 19B rules when a
+prerequisite fails.
 
 Specifications are JSON dicts on each task (files allowed, max LOC delta, required
 evidence keys). **No Blender fields.** Offline plans use deterministic providers

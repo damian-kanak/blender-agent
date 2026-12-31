@@ -13,7 +13,7 @@ EVIDENCE_COMMIT = HEAD
 
 
 def run_tests_task() -> TaskSpec:
-    return standard_development_workflow_plan(BRANCH)[3]
+    return standard_development_workflow_plan(BRANCH)[4]
 
 
 def status_report(

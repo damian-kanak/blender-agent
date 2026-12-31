@@ -47,7 +47,7 @@ def dev_repo(tmp_path, monkeypatch):
 
 def test_runner_runs_orchestrator_test_and_records_current_evidence(dev_repo):
     branch = "experiment-19c-test-runner"
-    task = standard_development_workflow_plan(branch)[3]
+    task = standard_development_workflow_plan(branch)[4]
     head_before = git(dev_repo, "rev-parse", "HEAD")
 
     agent = RunTestsAgent(dev_repo)

@@ -6,6 +6,10 @@ from typing import Protocol
 from blender_agent.planning.task_graph import TaskSpec
 
 STANDARD_DEV_PLAN_ID = "standard-development-workflow"
+IMPLEMENTER_TASK_ID = "implement_change"
+COMMIT_TASK_ID = "commit_change"
+COMMIT_HEAD_BINDING = f"{IMPLEMENTER_TASK_ID}.head"
+COMMIT_FILES_BINDING = f"{IMPLEMENTER_TASK_ID}.files_touched"
 
 
 class DevelopmentPlanningProvider(Protocol):
@@ -35,11 +39,11 @@ def standard_development_workflow_plan(branch: str) -> list[TaskSpec]:
             component="scope",
             instruction="Validate the bounded development task graph for this change.",
             dependencies=("branch_setup",),
-            specification={"plan_id": STANDARD_DEV_PLAN_ID, "max_tasks": 7},
+            specification={"plan_id": STANDARD_DEV_PLAN_ID, "max_tasks": 8},
             verification_criteria=("plan_fingerprint",),
         ),
         TaskSpec(
-            task_id="implement_change",
+            task_id=IMPLEMENTER_TASK_ID,
             kind="implement",
             component="code",
             instruction="Apply the scoped implementation described by the development plan.",
@@ -48,11 +52,25 @@ def standard_development_workflow_plan(branch: str) -> list[TaskSpec]:
             verification_criteria=("changes_within_scope",),
         ),
         TaskSpec(
+            task_id=COMMIT_TASK_ID,
+            kind="commit",
+            component="git",
+            instruction="Commit verified implementer-produced files after content fingerprint checks.",
+            dependencies=(IMPLEMENTER_TASK_ID,),
+            specification={
+                "expected_head": COMMIT_HEAD_BINDING,
+                "expected_files": [COMMIT_FILES_BINDING],
+                "commit_message": "Record verified development changes",
+                "implementer_task_id": IMPLEMENTER_TASK_ID,
+            },
+            verification_criteria=("commit_created", "verified_files_only"),
+        ),
+        TaskSpec(
             task_id="run_tests",
             kind="verify",
             component="tests",
             instruction="Run full regression via the Development Orchestrator.",
-            dependencies=("implement_change",),
+            dependencies=(COMMIT_TASK_ID,),
             specification={"orchestrator_command": "test"},
             verification_criteria=("tests_passed", "tests_evidence_current"),
         ),

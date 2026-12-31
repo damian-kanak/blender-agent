@@ -19,7 +19,7 @@ CRITERIA = ["Development task graph model", "Orchestrator-backed development age
 
 
 def acceptance_task() -> TaskSpec:
-    return standard_development_workflow_plan(BRANCH)[4]
+    return standard_development_workflow_plan(BRANCH)[5]
 
 
 def status_report(

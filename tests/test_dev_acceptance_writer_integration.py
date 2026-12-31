@@ -67,7 +67,7 @@ def test_acceptance_writer_creates_current_evidence_in_git_repo(dev_repo):
     test_report = invoke_test(repo)
     assert test_report["status"] == "ok"
     head = git(repo, "rev-parse", "HEAD")
-    task = standard_development_workflow_plan(branch)[4]
+    task = standard_development_workflow_plan(branch)[5]
     observed = {name: True for name in criteria}
     agent = RecordAcceptanceAgent(
         repo,
@@ -93,7 +93,7 @@ def test_stale_observations_do_not_write_passing_acceptance_evidence(dev_repo):
     assert test_report["status"] == "ok"
     head = git(repo, "rev-parse", "HEAD")
     stale = git(repo, "rev-parse", "HEAD~1")
-    task = standard_development_workflow_plan(branch)[4]
+    task = standard_development_workflow_plan(branch)[5]
     observed = {name: True for name in criteria}
     agent = RecordAcceptanceAgent(
         repo,
