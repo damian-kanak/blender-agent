@@ -8,6 +8,7 @@ import pytest
 
 from blender_agent.coordination.contracts import AgentExecutionContext, invoke_task_agent
 from blender_agent.development.agents.implementer import ImplementerAgent
+from blender_agent.development.fingerprints import fingerprint_worktree_files
 from blender_agent.development.patch import inspect_unified_diff, validate_patch_against_scope
 from blender_agent.development.providers import standard_development_workflow_plan
 from blender_agent.development.specifications import DevelopmentError
@@ -93,6 +94,7 @@ def test_implementer_applies_predefined_patch(git_repo: Path):
     ))
     assert result.status == "success"
     assert result.outputs["files_touched"] == ["src/app.py"]
+    assert result.outputs["file_fingerprints"] == fingerprint_worktree_files(git_repo, ["src/app.py"])
     assert result.outputs["diff_stat"]["loc_delta"] == 2
     assert result.outputs["verification"]["changes_within_scope"] is True
     assert (git_repo / "src" / "app.py").read_text(encoding="utf-8") == "print('world')\n"

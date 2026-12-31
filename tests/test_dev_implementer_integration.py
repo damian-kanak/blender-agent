@@ -9,6 +9,7 @@ import pytest
 
 from blender_agent.coordination.contracts import AgentExecutionContext, invoke_task_agent
 from blender_agent.development.agents.implementer import ImplementerAgent
+from blender_agent.development.fingerprints import fingerprint_worktree_files
 from blender_agent.development.patch import apply_predefined_patch
 from blender_agent.development.providers import standard_development_workflow_plan
 from blender_agent.development.specifications import DevelopmentError
@@ -90,6 +91,7 @@ def test_implementer_applies_patch_on_clean_orchestrator_worktree(dev_repo):
     assert result.status == "success"
     assert result.outputs["head"] == head
     assert result.outputs["files_touched"] == ["src/app.py"]
+    assert result.outputs["file_fingerprints"] == fingerprint_worktree_files(dev_repo, ["src/app.py"])
     assert (dev_repo / "src" / "app.py").read_text(encoding="utf-8") == "print('world')\n"
 
 

@@ -56,8 +56,8 @@ orchestrator CLI.
 |----------|----------|----------|-------------------|
 | `dev-branch-setup` | `setup` / `branch` | Confirm branch name, checklist ancestry, clean tree via inspector | `branch`, `checklist_path`, `dirty` |
 | `dev-scope-planner` | `plan` / `scope` | Load or validate a frozen development plan JSON for the experiment | `task_ids`, `plan_fingerprint` |
-| `dev-implementer` | `implement` / `code` | Apply a pre-approved change set (offline: fixture patch or no-op harness) | `files_touched`, `diff_stat` |
-| `dev-commit` | `commit` / `git` | Commit verified implementer files after HEAD, path and checklist checks | `commit`, `files_committed`, `previous_head` |
+| `dev-implementer` | `implement` / `code` | Apply a pre-approved change set (offline: fixture patch or no-op harness) | `files_touched`, `file_fingerprints`, `diff_stat` |
+| `dev-commit` | `commit` / `git` | Commit verified implementer files after HEAD, path, fingerprint and checklist checks | `commit`, `files_committed`, `previous_head` |
 | `dev-test-runner` | `verify` / `tests` | Run `development.py test`; fail on non-zero exit | `exit_code`, `pytest_summary`, `tests_evidence_commit` |
 | `dev-acceptance-writer` | `verify` / `acceptance` | Verify criteria against observed results; write acceptance JSON | `criteria`, `acceptance_commit` |
 | `dev-orchestrator-finish` | `orchestrate` / `finish` | Run `development.py finish`; require `awaiting_approval` or `ok` | `finish_status`, `pr_number` |

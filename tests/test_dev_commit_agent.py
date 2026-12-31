@@ -12,6 +12,7 @@ from blender_agent.coordination.contracts import (
     invoke_task_agent,
 )
 from blender_agent.development.agents.commit import CommitAgent
+from blender_agent.development.fingerprints import fingerprint_worktree_files
 from blender_agent.development.specifications import DevelopmentError, validate_development_task
 from blender_agent.planning.task_graph import TaskSpec
 
@@ -71,21 +72,36 @@ def implementer_result(
     *,
     head: str,
     files_touched=None,
+    file_fingerprints=None,
     branch: str = BRANCH,
     status: str = "success",
     changes_within_scope: bool = True,
 ) -> AgentExecutionResult:
+    files = list(files_touched or ["src/app.py"])
+    outputs = {
+        "branch": branch,
+        "head": head,
+        "files_touched": files,
+        "verification": {"changes_within_scope": changes_within_scope},
+    }
+    if file_fingerprints is not None:
+        outputs["file_fingerprints"] = dict(file_fingerprints)
     return AgentExecutionResult(
         task_id=IMPLEMENTER_TASK_ID,
         status=status,
         agent_id="dev-implementer",
         reason="patch_applied" if status == "success" else "failed",
-        outputs={
-            "branch": branch,
-            "head": head,
-            "files_touched": list(files_touched or ["src/app.py"]),
-            "verification": {"changes_within_scope": changes_within_scope},
-        },
+        outputs=outputs,
+    )
+
+
+def bound_implementer_result(root: Path, *, head: str, files_touched=None, **kwargs) -> AgentExecutionResult:
+    files = list(files_touched or ["src/app.py"])
+    return implementer_result(
+        head=head,
+        files_touched=files,
+        file_fingerprints=fingerprint_worktree_files(root, files),
+        **kwargs,
     )
 
 
@@ -108,7 +124,7 @@ def test_commit_agent_commits_verified_implementer_changes(git_repo: Path):
     result = asyncio.run(invoke_task_agent(
         agent,
         commit_task(expected_head=previous),
-        commit_context(implementer_result(head=previous)),
+        commit_context(bound_implementer_result(git_repo, head=previous)),
     ))
     new_head = git(git_repo, "rev-parse", "HEAD")
     assert result.status == "success"
@@ -132,7 +148,7 @@ def test_commit_agent_rejects_unexpected_files(git_repo: Path):
     result = asyncio.run(invoke_task_agent(
         agent,
         commit_task(expected_head=previous),
-        commit_context(implementer_result(head=previous)),
+        commit_context(bound_implementer_result(git_repo, head=previous)),
     ))
     assert result.status == "failed"
     assert result.reason == "unexpected_files"
@@ -150,7 +166,7 @@ def test_commit_agent_rejects_changed_head(git_repo: Path):
     result = asyncio.run(invoke_task_agent(
         agent,
         commit_task(expected_head=previous),
-        commit_context(implementer_result(head=previous)),
+        commit_context(bound_implementer_result(git_repo, head=previous)),
     ))
     assert result.status == "failed"
     assert result.reason == "head_changed"
@@ -167,7 +183,7 @@ def test_commit_agent_rejects_unrelated_staged_changes(git_repo: Path):
     result = asyncio.run(invoke_task_agent(
         agent,
         commit_task(expected_head=previous),
-        commit_context(implementer_result(head=previous)),
+        commit_context(bound_implementer_result(git_repo, head=previous)),
     ))
     assert result.status == "failed"
     assert result.reason == "unrelated_staged_changes"
@@ -184,7 +200,7 @@ def test_commit_agent_rejects_acceptance_checklist_changes(git_repo: Path):
     result = asyncio.run(invoke_task_agent(
         agent,
         commit_task(expected_head=previous, expected_files=[CHECKLIST]),
-        commit_context(implementer_result(head=previous, files_touched=[CHECKLIST])),
+        commit_context(bound_implementer_result(git_repo, head=previous, files_touched=[CHECKLIST])),
     ))
     assert result.status == "failed"
     assert result.reason == "protected_checklist_path"
@@ -200,7 +216,7 @@ def test_commit_agent_does_not_push(git_repo: Path):
     result = asyncio.run(invoke_task_agent(
         agent,
         commit_task(expected_head=previous),
-        commit_context(implementer_result(head=previous)),
+        commit_context(bound_implementer_result(git_repo, head=previous)),
     ))
     assert result.status == "success"
     local_head = git(git_repo, "rev-parse", "HEAD")

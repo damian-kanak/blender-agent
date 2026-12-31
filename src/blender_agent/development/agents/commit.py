@@ -6,6 +6,11 @@ from pathlib import Path
 from typing import Any
 
 from blender_agent.coordination.contracts import AgentExecutionContext, AgentExecutionResult
+from blender_agent.development.fingerprints import (
+    fingerprint_worktree_files,
+    fingerprints_match,
+    validate_file_fingerprints,
+)
 from blender_agent.development.patch import checklist_path_for_branch
 from blender_agent.development.specifications import DevelopmentError, validate_development_task
 from blender_agent.planning.task_graph import TaskSpec
@@ -80,6 +85,10 @@ class CommitAgent:
         if missing:
             return _failed(task, "missing_verified_changes", outputs={"paths": missing})
 
+        mismatch = _fingerprint_mismatch(self._repo_root, expected_files, evidence["file_fingerprints"])
+        if mismatch is not None:
+            return _failed(task, "content_fingerprint_mismatch", outputs=mismatch)
+
         try:
             _stage_verified_files(self._repo_root, expected_files)
             staged_after = _staged_paths(self._repo_root)
@@ -95,6 +104,10 @@ class CommitAgent:
                 "staged_files_mismatch",
                 outputs={"expected": expected_files, "actual": staged_after},
             )
+
+        mismatch = _fingerprint_mismatch(self._repo_root, expected_files, evidence["file_fingerprints"])
+        if mismatch is not None:
+            return _failed(task, "content_fingerprint_mismatch", outputs=mismatch)
 
         try:
             _git_commit(self._repo_root, commit_message)
@@ -168,12 +181,36 @@ def _implementer_evidence(
             "expected_head": expected_head,
             "implementer_head": implementer_head,
         }, "implementer_head_mismatch"
+    try:
+        file_fingerprints = validate_file_fingerprints(verified_files, outputs.get("file_fingerprints"))
+    except DevelopmentError as error:
+        return {"file_fingerprints": outputs.get("file_fingerprints")}, str(error)
     evidence = {
         "files_touched": verified_files,
+        "file_fingerprints": file_fingerprints,
         "head": implementer_head,
         "branch": outputs.get("branch"),
     }
     return evidence, None
+
+
+def _fingerprint_mismatch(
+    repo_root: Path,
+    files: list[str],
+    expected: dict[str, str],
+) -> dict[str, Any] | None:
+    try:
+        actual = fingerprint_worktree_files(repo_root, files)
+    except DevelopmentError as error:
+        return {"reason": str(error)}
+    if fingerprints_match(expected, actual):
+        return None
+    changed = sorted(path for path in files if expected.get(path) != actual.get(path))
+    return {
+        "expected": expected,
+        "actual": actual,
+        "paths": changed,
+    }
 
 
 def _changed_paths(repo_root: Path) -> tuple[set[str], set[str]]:

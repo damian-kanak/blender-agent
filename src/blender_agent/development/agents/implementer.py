@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from blender_agent.coordination.contracts import AgentExecutionContext, AgentExecutionResult
+from blender_agent.development.fingerprints import fingerprint_worktree_files
 from blender_agent.development.orchestrator_client import fetch_development_status
 from blender_agent.development.patch import apply_predefined_patch, checklist_path_for_branch
 from blender_agent.development.specifications import DevelopmentError, validate_development_task
@@ -72,6 +73,12 @@ class ImplementerAgent:
         if after_head != before["head"]:
             return _failed(task, "head_changed", outputs={"before": before["head"], "after": after_head})
 
+        files_touched = list(inspection.files)
+        try:
+            file_fingerprints = fingerprint_worktree_files(self._repo_root, files_touched)
+        except DevelopmentError as error:
+            return _failed(task, str(error))
+
         return AgentExecutionResult(
             task_id=task.task_id,
             status="success",
@@ -80,7 +87,8 @@ class ImplementerAgent:
             outputs={
                 "branch": after_branch,
                 "head": after_head,
-                "files_touched": list(inspection.files),
+                "files_touched": files_touched,
+                "file_fingerprints": file_fingerprints,
                 "diff_stat": {
                     "files": len(inspection.files),
                     "insertions": inspection.insertions,
