@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import copy
-from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -23,26 +22,12 @@ from blender_agent.coordination.contracts import (
 )
 from blender_agent.planning.task_graph import TaskSpec, validate_task_graph
 from blender_agent.coordination.checkpoints import atomic_write_json
-
-
-@dataclass(frozen=True)
-class CoordinatedTaskAttempt:
-    index: int
-    coordinated_status: str
-    reason: str | None = None
-    agent_result: AgentExecutionResult | None = None
-    verification_feedback: dict[str, Any] | None = None
-
-
-@dataclass(frozen=True)
-class CoordinatedTaskOutcome:
-    task_id: str
-    status: str
-    reason: str | None = None
-    blocked_by: tuple[str, ...] = ()
-    result: AgentExecutionResult | None = None
-    attempts: tuple[CoordinatedTaskAttempt, ...] = ()
-    escalation_required: bool = False
+from blender_agent.coordination.models import (
+    CoordinatedTaskAttempt,
+    CoordinatedTaskOutcome,
+    CoordinationRunReport,
+)
+from blender_agent.coordination.recovery import CheckpointRecoveryError, build_plan_fingerprint, prepare_resume
 
 
 def _result_payload(result: AgentExecutionResult | None) -> dict[str, Any] | None:
@@ -107,18 +92,11 @@ def write_execution_checkpoint(
         "run_id": report.run_id,
         "status": report.status,
         "execution_order": list(report.execution_order),
+        "plan": report.plan_fingerprint,
         "outcomes": outcomes,
         "completed": {key: _result_payload(value) for key, value in completed.items()},
         "event": {"kind": event, "task_id": task_id, "attempt_index": attempt_index},
     })
-
-
-@dataclass
-class CoordinationRunReport:
-    run_id: str
-    status: str
-    execution_order: list[str] = field(default_factory=list)
-    outcomes: dict[str, CoordinatedTaskOutcome] = field(default_factory=dict)
 
 
 def dependency_context(
@@ -335,24 +313,39 @@ async def run_coordinated_tasks(
     agents: Sequence[TaskAgent],
     verifier: TaskResultVerifier | None = None,
     checkpoint_dir: Path | None = None,
+    resume: bool = False,
 ) -> CoordinationRunReport:
     """Execute tasks in graph order, recording outcomes and skipping blocked dependants."""
     ordered = validate_task_graph(tasks)
+    plan_fingerprint = build_plan_fingerprint(tasks)
     report = CoordinationRunReport(
         run_id=run_id,
         status="success",
         execution_order=[task.task_id for task in ordered],
+        plan_fingerprint=plan_fingerprint,
     )
     completed: dict[str, AgentExecutionResult] = {}
     checkpoint_path = None
     if checkpoint_dir is not None:
         checkpoint_dir.mkdir(parents=True, exist_ok=True)
         checkpoint_path = checkpoint_dir / "checkpoint.json"
-        write_execution_checkpoint(
-            checkpoint_path, report, event="run_started", completed=completed,
-        )
+        if checkpoint_path.is_file():
+            if not resume:
+                raise CheckpointRecoveryError("checkpoint_exists")
+            restored_outcomes, completed = prepare_resume(
+                checkpoint_path, tasks=tasks, run_id=run_id,
+            )
+            report.outcomes.update(restored_outcomes)
+        elif resume:
+            raise CheckpointRecoveryError("checkpoint_missing")
+        else:
+            write_execution_checkpoint(
+                checkpoint_path, report, event="run_started", completed=completed,
+            )
 
     for task in ordered:
+        if task.task_id in report.outcomes:
+            continue
         blocked = tuple(
             dep for dep in task.dependencies
             if report.outcomes.get(dep) is None
