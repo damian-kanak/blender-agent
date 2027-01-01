@@ -16,6 +16,17 @@ KIND_COMPONENTS = {
 SPEC_SCHEMAS = {
     "branch": frozenset({"branch_name", "checklist_path"}),
     "scope": frozenset({"plan_id", "max_tasks"}),
+    "code": frozenset({"allowed_paths", "max_loc_delta", "source_files", "max_context_bytes"}),
+    "git": frozenset({"expected_head", "expected_files", "commit_message", "implementer_task_id"}),
+    "tests": frozenset({"orchestrator_command"}),
+    "acceptance": frozenset({"checklist_path", "evidence_path"}),
+    "finish": frozenset({"orchestrator_command"}),
+    "pr": frozenset({"require_open_pr"}),
+}
+
+SPEC_REQUIRED_KEYS = {
+    "branch": frozenset({"branch_name", "checklist_path"}),
+    "scope": frozenset({"plan_id", "max_tasks"}),
     "code": frozenset({"allowed_paths", "max_loc_delta"}),
     "git": frozenset({"expected_head", "expected_files", "commit_message", "implementer_task_id"}),
     "tests": frozenset({"orchestrator_command"}),
@@ -40,11 +51,15 @@ class DevelopmentError(ValueError):
     pass
 
 
-def _require_keys(task: TaskSpec, expected: frozenset[str]):
+def _require_keys(task: TaskSpec, allowed: frozenset[str]):
     spec = task.specification
     if not isinstance(spec, dict):
         raise DevelopmentError(f"unsupported_specification:{task.task_id}")
-    if frozenset(spec) != expected:
+    keys = frozenset(spec)
+    if not keys <= allowed:
+        raise DevelopmentError(f"unsupported_specification:{task.task_id}")
+    required = SPEC_REQUIRED_KEYS.get(task.component, allowed)
+    if not required <= keys:
         raise DevelopmentError(f"unsupported_specification:{task.task_id}")
 
 
@@ -81,6 +96,12 @@ def validate_development_task(task: TaskSpec):
         if not isinstance(paths, list) or not paths or not all(isinstance(p, str) for p in paths):
             raise DevelopmentError(f"unsupported_specification:{task.task_id}")
         _positive_int(spec["max_loc_delta"], task.task_id)
+        if "source_files" in spec:
+            paths = spec["source_files"]
+            if not isinstance(paths, list) or not paths or not all(isinstance(p, str) and p.strip() for p in paths):
+                raise DevelopmentError(f"unsupported_specification:{task.task_id}")
+        if "max_context_bytes" in spec:
+            _positive_int(spec["max_context_bytes"], task.task_id)
     if component == "git":
         if not isinstance(spec["expected_head"], str) or not spec["expected_head"].strip():
             raise DevelopmentError(f"unsupported_specification:{task.task_id}")

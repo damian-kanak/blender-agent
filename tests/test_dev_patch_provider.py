@@ -204,6 +204,30 @@ def test_invalid_preflight_snapshot_blocks_before_billing(git_repo, tmp_path):
     provider.generate.assert_not_called()
 
 
+def test_negative_pricing_rates_block_before_billing(git_repo, tmp_path):
+    gateway, ledger, provider, _expected_cost = patch_gateway(tmp_path, text=app_patch())
+    patch_provider = ModelPatchProvider(
+        gateway,
+        approve=lambda _question: True,
+        preflight=lambda: {
+            "model": gateway.model,
+            "input_rate": "-1",
+            "output_rate": str(gateway.pricing.output_rate),
+            "available_usd": "1",
+        },
+    )
+    with pytest.raises(DevelopmentError, match="invalid_pricing_preflight"):
+        asyncio.run(patch_provider.generate_patch(
+            bounded_context(git_repo),
+            repo_root=git_repo,
+            allowed_paths=["src/"],
+            max_loc_delta=20,
+        ))
+    assert patch_provider.patch_usage()["paid_responses"] == 0
+    assert ledger.totals()["spent"] == 0
+    provider.generate.assert_not_called()
+
+
 def test_mismatched_preflight_pricing_blocks_before_billing(git_repo, tmp_path):
     gateway, ledger, provider, _expected_cost = patch_gateway(tmp_path, text=app_patch())
     patch_provider = ModelPatchProvider(

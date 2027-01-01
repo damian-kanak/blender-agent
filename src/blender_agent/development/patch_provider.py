@@ -7,7 +7,10 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from blender_agent.agents.supervised import apply_verified_pricing, quote_paid_request
+from blender_agent.agents.supervised import (
+    apply_verified_pricing,
+    quote_paid_request_from_snapshot,
+)
 from blender_agent.budget.pricing import BudgetExceeded
 from blender_agent.development.implementation_context import BoundedImplementationContext
 from blender_agent.development.patch import (
@@ -151,9 +154,9 @@ class ModelPatchProvider:
             raise DevelopmentError("pricing_preflight_required")
         snapshot = self.preflight()
         _validate_pricing_preflight(snapshot)
-        quote = quote_paid_request(
+        quote = quote_paid_request_from_snapshot(
             prompt,
-            self.preflight,
+            snapshot,
             max_output_tokens=self.max_output_tokens,
         )
         quote["pricing_preflight"] = snapshot
@@ -193,7 +196,27 @@ def _validate_pricing_preflight(snapshot: object) -> None:
     missing = _REQUIRED_PREFLIGHT_KEYS - set(snapshot)
     if missing:
         raise DevelopmentError("invalid_pricing_preflight")
-    for key in _REQUIRED_PREFLIGHT_KEYS:
-        value = snapshot[key]
-        if not isinstance(value, str) or not value.strip():
-            raise DevelopmentError("invalid_pricing_preflight")
+    model = snapshot.get("model")
+    if not isinstance(model, str) or not model.strip():
+        raise DevelopmentError("invalid_pricing_preflight")
+    _positive_finite_rate(snapshot["input_rate"])
+    _positive_finite_rate(snapshot["output_rate"])
+    _non_negative_finite_amount(snapshot["available_usd"])
+
+
+def _positive_finite_rate(raw: object) -> Decimal:
+    if not isinstance(raw, str) or not raw.strip():
+        raise DevelopmentError("invalid_pricing_preflight")
+    value = Decimal(raw)
+    if not value.is_finite() or value <= 0:
+        raise DevelopmentError("invalid_pricing_preflight")
+    return value
+
+
+def _non_negative_finite_amount(raw: object) -> Decimal:
+    if not isinstance(raw, str) or not raw.strip():
+        raise DevelopmentError("invalid_pricing_preflight")
+    value = Decimal(raw)
+    if not value.is_finite() or value < 0:
+        raise DevelopmentError("invalid_pricing_preflight")
+    return value
