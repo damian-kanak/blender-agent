@@ -45,6 +45,27 @@ checks. Only the human owner performs the final merge. Coding agents never merge
   calls without explicit approval. Confirm a disposable Blender scene is
   ready before live tests. Preserve existing geometry.
 
+## Failure-driven development
+
+- Preserve diagnostics and other failure artifacts before retrying or
+  discarding a run. Do not overwrite evidence that explains what went wrong.
+- Reproduce significant failures with regression tests before fixing them.
+  Prefer sanitized copies of real failure fixtures over invented minimal
+  examples when they capture the behaviour users hit.
+- Verify behavioural outcomes (inspector output, CLI exit semantics, user-visible
+  errors), not implementation details or private helpers alone.
+- At milestone boundaries, run applicable real integration checks (for example
+  orchestrator commands, disposable Blender scenes) when mocks cannot certify
+  the risk. Stay within budget and approval rules above.
+- Distinguish reported results (tool logs, JSON assertions, PR text) from
+  independently verified outcomes (fresh commands, evidence recorded at the
+  tested SHA). Say which is which in handoff notes.
+- After a bounded number of unsuccessful recovery or fix attempts, stop,
+  preserve artifacts, and escalate to the owner with what was tried and what
+  blocked further progress.
+- When a rule above cannot be followed, document the exception honestly in the
+  PR or experiment notes rather than implying full compliance.
+
 ## Review and handoff
 
 1. For every major change, push only the feature branch and open or update
