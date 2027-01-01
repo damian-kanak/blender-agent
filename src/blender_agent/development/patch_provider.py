@@ -24,8 +24,7 @@ from blender_agent.llm.gateway import ModelGateway, ModelResponse
 
 _APPROVE_QUESTION = (
     "Remaining usable budget ${available}. Estimated request cost ${estimate} "
-    "({input_tokens} estimated input tokens, {max_output} max output tokens). "
-    "Authorize one billed text request for patch generation?"
+    "({input_tokens} estimated input tokens, {max_output} max output tokens)."
 )
 _REQUIRED_PREFLIGHT_KEYS = frozenset({
     "model",
