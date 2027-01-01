@@ -36,6 +36,7 @@ from blender_agent.development.wheel_feature_patch import (
     WHEEL_FEATURE_PATCH_REVIEW_DIRNAME,
     create_wheel_feature_patch_provider,
     prepare_wheel_feature_patch,
+    wheel_feature_diagnostics_path,
 )
 
 
@@ -65,12 +66,14 @@ async def run_demo(
     json_mode: bool,
 ) -> dict[str, Any]:
     provider = None
+    diagnostics_path = wheel_feature_diagnostics_path(review_dir)
     if not estimate_only:
         if live:
             provider = create_wheel_feature_patch_provider(
                 repo_root,
                 approve,
                 live=True,
+                diagnostics_path=diagnostics_path,
             )
         else:
             ledger = review_dir / "simulated_ledger.db"
@@ -79,6 +82,7 @@ async def run_demo(
                 approve,
                 simulated_ledger_path=ledger,
                 simulated_patch_text=_append_line_review_patch(repo_root),
+                diagnostics_path=diagnostics_path,
             )
     return await prepare_wheel_feature_patch(
         review_dir,
@@ -121,6 +125,8 @@ def main() -> int:
         print(f"Estimate ({document['billing_mode']}): max ${document['estimate'].get('estimated_maximum_cost_usd')}")
     else:
         print(json.dumps(document, indent=2))
+    if document.get("status") in {"patch_failed", "patch_declined"}:
+        return 1
     return 0
 
 

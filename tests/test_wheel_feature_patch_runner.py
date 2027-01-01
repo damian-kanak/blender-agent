@@ -5,13 +5,16 @@ from pathlib import Path
 
 import pytest
 
+from blender_agent.development.model_patch_diagnostics import DEMO_DIAGNOSTICS_FILENAME
 from blender_agent.development.wheel_feature_patch import (
+    GENERATED_PATCH_FILENAME,
     WHEEL_FEATURE_PATCH_ALLOWED_PATHS,
     bounded_wheel_feature_patch_estimate,
     create_wheel_feature_patch_provider,
     patch_text_sha256,
     prepare_wheel_feature_patch,
     read_repo_revision,
+    wheel_feature_diagnostics_path,
     wheel_feature_patch_source_files,
 )
 from blender_agent.development.implementation_context import build_bounded_implementation_context
@@ -108,6 +111,7 @@ def test_prepare_generated_patch_with_mock_gateway(tmp_path):
                 approve,
                 simulated_ledger_path=ledger,
                 simulated_patch_text=patch_text,
+                diagnostics_path=wheel_feature_diagnostics_path(review_dir),
             ),
         ),
     )
@@ -123,23 +127,68 @@ def test_prepare_generated_patch_with_mock_gateway(tmp_path):
     assert preparation["patch_sha256"] == result["patch_sha256"]
 
 
-def test_prepare_declined_approval_skips_writing_patch(tmp_path):
+def test_prepare_declined_approval_returns_structured_report(tmp_path):
+    review_dir = tmp_path / "review"
     ledger = tmp_path / "ledger.db"
     patch_text = _append_line_patch(REPO_ROOT)
 
-    with pytest.raises(PermissionError, match="patch_approval_declined"):
-        asyncio.run(
-            prepare_wheel_feature_patch(
-                tmp_path / "review",
-                repo_root=REPO_ROOT,
-                project_root=REPO_ROOT,
-                approve=lambda _question: False,
-                live=False,
-                provider=create_wheel_feature_patch_provider(
-                    REPO_ROOT,
-                    lambda _question: False,
-                    simulated_ledger_path=ledger,
-                    simulated_patch_text=patch_text,
-                ),
+    result = asyncio.run(
+        prepare_wheel_feature_patch(
+            review_dir,
+            repo_root=REPO_ROOT,
+            project_root=REPO_ROOT,
+            approve=lambda _question: False,
+            live=False,
+            provider=create_wheel_feature_patch_provider(
+                REPO_ROOT,
+                lambda _question: False,
+                simulated_ledger_path=ledger,
+                simulated_patch_text=patch_text,
+                diagnostics_path=wheel_feature_diagnostics_path(review_dir),
             ),
-        )
+        ),
+    )
+    assert result["status"] == "patch_declined"
+    assert result["failure_reason"] == "patch_approval_declined"
+    assert not (review_dir / GENERATED_PATCH_FILENAME).exists()
+
+
+def test_malformed_diff_returns_diagnostics_and_clears_stale_patch(tmp_path):
+    review_dir = tmp_path / "review"
+    review_dir.mkdir()
+    stale = review_dir / GENERATED_PATCH_FILENAME
+    stale.write_text("stale-successful-patch\n", encoding="utf-8")
+    ledger = tmp_path / "ledger.db"
+    invalid_patch = "not a unified diff"
+
+    result = asyncio.run(
+        prepare_wheel_feature_patch(
+            review_dir,
+            repo_root=REPO_ROOT,
+            project_root=REPO_ROOT,
+            approve=lambda _question: True,
+            live=False,
+            provider=create_wheel_feature_patch_provider(
+                REPO_ROOT,
+                lambda _question: True,
+                simulated_ledger_path=ledger,
+                simulated_patch_text=invalid_patch,
+                diagnostics_path=wheel_feature_diagnostics_path(review_dir),
+            ),
+        ),
+    )
+    assert result["status"] == "patch_failed"
+    assert result["patch_validation_failure"] == "invalid_patch"
+    assert result["patch_billing"]["gateway_called"] is True
+    assert result["patch_billing"]["actual_spending"] is False
+    assert result["patch_billing"].get("settled_cost_usd")
+    assert not stale.exists()
+    diagnostics_path = review_dir / DEMO_DIAGNOSTICS_FILENAME
+    assert diagnostics_path.is_file()
+    diagnostics = json.loads(diagnostics_path.read_text(encoding="utf-8"))
+    assert diagnostics["patch_validation_failure"] == "invalid_patch"
+    assert diagnostics["raw_model_response_redacted"] == invalid_patch
+    preparation = json.loads((review_dir / "preparation.json").read_text(encoding="utf-8"))
+    assert preparation["status"] == "patch_failed"
+    assert preparation["generated_patch_present"] is False
+    assert preparation["patch_diagnostics"]["patch_validation_failure"] == "invalid_patch"
