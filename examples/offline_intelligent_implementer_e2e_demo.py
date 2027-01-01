@@ -17,11 +17,17 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import io
 import json
 import sys
 import tempfile
+from contextlib import redirect_stdout
 from pathlib import Path
 from typing import Any
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
 
 from blender_agent.coordination.models import CoordinationRunReport
 from blender_agent.development.coordination import (
@@ -175,14 +181,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--write-report", type=Path, help="Also write the JSON report to this path")
     args = parser.parse_args(argv)
 
-    document = run_demo(
+    run = lambda: run_demo(
         workspace=args.repo,
         reject_patch=args.reject_patch,
         write_report=args.write_report,
     )
     if args.json:
+        with redirect_stdout(io.StringIO()):
+            document = run()
         print(json.dumps(document, separators=(",", ":"), sort_keys=True))
     else:
+        document = run()
         print(json.dumps(document, indent=2, sort_keys=True))
 
     if args.reject_patch:
