@@ -1,0 +1,9 @@
+{
+  "modelling_experiment": false,
+  "criteria": [
+    "Required integration tests are declared before implementation begins.",
+    "Integration checks run automatically and record commit-specific evidence.",
+    "Finish blocks missing, stale or failed integration check evidence.",
+    "Existing development and project-state workflows remain compatible."
+  ]
+}
