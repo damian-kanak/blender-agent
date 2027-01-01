@@ -1,0 +1,19 @@
+Wheel feature patch — paid live requests (not in Blender fe2fd25a report.json)
+-------------------------------------------------------------------------------
+Ledger: data/openai_spending.db (agent dev-patch-generator, model gpt-6-luna).
+Amounts decoded with SpendingLedger.SCALE (1e9).
+
+Attempt 1 — 2027-01-01 16:42:56 UTC
+  Transaction: 1a460868-2e81-484f-9419-85bc9a9f6498
+  Settled actual: ~$0.0006497
+  Outcome: billed patch generation; per-run diagnostics not retained at
+  output/feature_patch_review/ root after the second attempt overwrote the review dir.
+
+Attempt 2 — 2027-01-01 16:45:39 UTC
+  Transaction: b5548600-05da-4588-a9a4-dbfcc862dfff
+  Settled actual: ~$0.0006062
+  Tokens (model_patch_diagnostics.json): 2387 input / 735 output
+  Source head: 4679c47c1db720d25d07e8cefdee2a66eb3e6606
+  Outcome: invalid_patch (hunk counts); recovered via --recount (patch_recovery.json).
+
+Blender verification remained $0.00 (simulated planning/modelling only).
