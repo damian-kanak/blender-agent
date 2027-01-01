@@ -1,0 +1,25 @@
+Blender verification (zero settled API cost in report.json)
+---------------------------------------------------------
+Run: output/multimodal/fe2fd25a6e4948b685198625f8ed0dd7
+Command: uv run python examples/coordinated_wheel_demo.py --blender --yes
+Code SHA when run: 74d31960579377ca35dcd34e318355ca7f50de67
+Planning/modelling: simulated only; paid_responses 0; settled_cost_usd 0.00
+
+All PNGs under docs/experiment-20b/evidence/ are copied from this single run
+(artifact paths recorded in output/evidence/pr_evidence.json).
+
+assembly-four-view.png          — run angles_0.png (tyre+rim assembly sheet)
+full-assembly-four-view.png     — captures/full_assembly/angles_0.png
+tyre-four-view.png              — tyre/attempt_0/angles_0.png
+rim-four-view.png               — rim/attempt_0/angles_0.png
+hub-four-view.png               — hub/attempt_0/angles_0.png
+brake-disc-left-four-view.png   — brake_disc_left/attempt_0/angles_0.png
+brake-disc-right-four-view.png  — brake_disc_right/attempt_0/angles_0.png
+
+Coordinator report: coordination_report.json in the preserved run directory.
+
+Feature patch generation (separate billed live requests; not part of Blender run)
+---------------------------------------------------------------------------------
+See PATCH_GENERATION.txt for both paid attempts (ledger + preserved diagnostics).
+Local artefacts: output/feature_patch_review/ (gitignored).
+Recovery: git apply --recount → recovered_canonical.patch; applied without further model calls.

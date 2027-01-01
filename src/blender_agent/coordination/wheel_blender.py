@@ -93,7 +93,7 @@ async def capture_wheel_blender_evidence(
 ) -> dict[str, Any]:
     """Capture each mesh and a multi-target assembly sheet using targeted look."""
     run_dir.mkdir(parents=True, exist_ok=True)
-    captures: dict[str, Any] = {"meshes": {}, "assembly": None}
+    captures: dict[str, Any] = {"meshes": {}, "assembly": None, "full_assembly": None}
 
     def record_folder(label: str, *, targets: list[str], bucket: dict[str, Any] | None = None):
         folder = run_dir / "captures" / label
@@ -146,6 +146,27 @@ async def capture_wheel_blender_evidence(
             paths = await capture_target(session, assembly_targets, folder)
             captures["assembly"] = {
                 "targets": assembly_targets,
+                "previews": [path.relative_to(run_dir).as_posix() for path in paths],
+                "caption": (folder / "caption.txt").read_text(encoding="utf-8")
+                if (folder / "caption.txt").is_file()
+                else None,
+            }
+
+    full_assembly_targets = [target for _, target in mesh_capture_targets(state)]
+    if len(full_assembly_targets) == len(MESH_CAPTURE_KEYS):
+        folder = run_dir / "captures" / "full_assembly"
+        folder.mkdir(parents=True, exist_ok=True)
+        full_assembly_bucket: dict[str, Any] = {}
+        if record_folder(
+            "full_assembly",
+            targets=full_assembly_targets,
+            bucket=full_assembly_bucket,
+        ):
+            captures["full_assembly"] = full_assembly_bucket
+        else:
+            paths = await capture_target(session, full_assembly_targets, folder)
+            captures["full_assembly"] = {
+                "targets": full_assembly_targets,
                 "previews": [path.relative_to(run_dir).as_posix() for path in paths],
                 "caption": (folder / "caption.txt").read_text(encoding="utf-8")
                 if (folder / "caption.txt").is_file()
