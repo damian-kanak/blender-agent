@@ -1,0 +1,185 @@
+"""Model-backed unified-diff generation for Experiment 20A stage A2."""
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+from blender_agent.agents.supervised import apply_verified_pricing, quote_paid_request
+from blender_agent.budget.pricing import BudgetExceeded
+from blender_agent.development.implementation_context import BoundedImplementationContext
+from blender_agent.development.patch import (
+    PatchInspection,
+    inspect_unified_diff,
+    validate_patch_against_scope,
+)
+from blender_agent.development.specifications import DevelopmentError
+from blender_agent.llm.gateway import ModelGateway, ModelResponse
+
+_APPROVE_QUESTION = (
+    "Remaining usable budget ${available}. Estimated request cost ${estimate} "
+    "({input_tokens} estimated input tokens, {max_output} max output tokens). "
+    "Authorize one billed text request for patch generation?"
+)
+_FALLBACK_APPROVE_QUESTION = (
+    "Authorize one billed text request for patch generation "
+    "(maximum {max_output} output tokens)?"
+)
+_AGENT_ID = "dev-patch-generator"
+_DEFAULT_MAX_OUTPUT_TOKENS = 4096
+_DIFF_FENCE = re.compile(r"```(?:diff)?\s*\n(.*?)```", re.DOTALL | re.IGNORECASE)
+_ZERO_USAGE: dict[str, Any] = {
+    "paid_responses": 0,
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "settled_cost_usd": "0",
+    "gateway_called": False,
+    "patch_validated": False,
+}
+
+
+def build_patch_prompt(context: BoundedImplementationContext) -> str:
+    sections = [
+        "Return only a unified git diff that implements the task. "
+        "No prose, commentary, or markdown fences.",
+        f"Task:\n{context.instruction.strip()}",
+        "Current source files:",
+    ]
+    for entry in context.source_files:
+        sections.append(f"--- {entry.path} ---\n{entry.content}")
+    return "\n\n".join(sections)
+
+
+def extract_unified_diff(text: str) -> str:
+    payload = text.strip()
+    fenced = _DIFF_FENCE.search(payload)
+    if fenced:
+        payload = fenced.group(1).strip()
+    if not payload.startswith("diff --git"):
+        raise DevelopmentError("invalid_patch")
+    return payload if payload.endswith("\n") else payload + "\n"
+
+
+def development_pricing_preflight(
+    gateway: ModelGateway,
+) -> Callable[[], dict[str, Any]]:
+    """Build a ledger-backed pricing snapshot for development patch requests."""
+
+    def preflight() -> dict[str, Any]:
+        totals = gateway.ledger.totals()
+        spent = totals["spent"]
+        reserved = totals["reserved"]
+        available = gateway.limit - spent - reserved
+        return {
+            "model": gateway.model,
+            "input_rate": str(gateway.pricing.input_rate),
+            "output_rate": str(gateway.pricing.output_rate),
+            "limit_usd": str(gateway.limit),
+            "spent_usd": str(spent),
+            "reserved_usd": str(reserved),
+            "available_usd": str(available),
+        }
+
+    return preflight
+
+
+class ModelPatchProvider:
+    """Async, model-agnostic patch provider over bounded implementation context."""
+
+    def __init__(
+        self,
+        gateway: ModelGateway,
+        approve: Callable[[str], bool],
+        *,
+        preflight: Callable[[], dict[str, Any]] | None = None,
+        max_output_tokens: int = _DEFAULT_MAX_OUTPUT_TOKENS,
+    ):
+        self.gateway = gateway
+        self.approve = approve
+        self.preflight = preflight
+        self.max_output_tokens = max_output_tokens
+        self._usage = dict(_ZERO_USAGE)
+
+    def patch_usage(self) -> dict[str, Any]:
+        return dict(self._usage)
+
+    async def generate_patch(
+        self,
+        context: BoundedImplementationContext,
+        *,
+        repo_root: Path,
+        allowed_paths: list[str],
+        max_loc_delta: int,
+    ) -> tuple[str, PatchInspection]:
+        """Request, validate and return a unified diff without applying it."""
+        prompt = build_patch_prompt(context)
+        quote = self._quote_request(prompt)
+        question = self._approval_question(quote)
+        if not self.approve(question):
+            raise PermissionError("patch_approval_declined")
+
+        if quote is not None:
+            apply_verified_pricing(self.gateway, quote)
+
+        response = await self.gateway.generate(
+            agent=_AGENT_ID,
+            prompt=prompt,
+            max_output_tokens=self.max_output_tokens,
+        )
+        self._record_gateway_response(response, quote)
+
+        patch_text = extract_unified_diff(response.text)
+        inspection = inspect_unified_diff(patch_text, repo_root=repo_root)
+        try:
+            validate_patch_against_scope(
+                inspection,
+                allowed_paths=allowed_paths,
+                max_loc_delta=max_loc_delta,
+                repo_root=repo_root,
+            )
+        except DevelopmentError:
+            self._usage["patch_validated"] = False
+            raise
+        self._usage["patch_validated"] = True
+        return patch_text, inspection
+
+    def _quote_request(self, prompt: str) -> dict[str, Any] | None:
+        if self.preflight is None:
+            return None
+        return quote_paid_request(
+            prompt,
+            self.preflight,
+            max_output_tokens=self.max_output_tokens,
+        )
+
+    def _approval_question(self, quote: dict[str, Any] | None) -> str:
+        if quote is None:
+            return _FALLBACK_APPROVE_QUESTION.format(max_output=self.max_output_tokens)
+        return _APPROVE_QUESTION.format(
+            available=quote["available_usd"],
+            estimate=quote["estimated_cost_usd"],
+            input_tokens=quote["estimated_input_tokens"],
+            max_output=quote["max_output_tokens"],
+        )
+
+    def _record_gateway_response(
+        self,
+        response: ModelResponse,
+        quote: dict[str, Any] | None,
+    ) -> None:
+        cost = self.gateway.pricing.calculate(response.input_tokens, response.output_tokens)
+        self._usage = {
+            "paid_responses": self._usage["paid_responses"] + 1,
+            "input_tokens": self._usage["input_tokens"] + response.input_tokens,
+            "output_tokens": self._usage["output_tokens"] + response.output_tokens,
+            "settled_cost_usd": str(
+                Decimal(self._usage["settled_cost_usd"]) + cost
+            ),
+            "gateway_called": True,
+            "patch_validated": False,
+        }
+        if quote is not None:
+            self._usage["estimated_cost_usd"] = quote["estimated_cost_usd"]
+            self._usage["available_usd"] = quote["available_usd"]
