@@ -141,6 +141,151 @@ def test_model_patch_implementer_applies_without_predefined_provider(git_repo, t
     mock_provider.generate.assert_awaited_once()
 
 
+def test_failed_model_patch_preserves_settled_cost_in_outputs(git_repo, tmp_path):
+    head = git(git_repo, "rev-parse", "HEAD")
+    model_provider, _mock_provider = patch_stack(tmp_path, text="not a patch")
+    agent = ImplementerAgent(
+        git_repo,
+        status_provider=lambda **kwargs: status_report(head=head),
+        model_patch_provider=model_provider,
+    )
+    result = asyncio.run(invoke_task_agent(
+        agent,
+        model_task(),
+        implement_context("model-cost", git_repo),
+    ))
+    assert result.status == "failed"
+    assert result.reason == "invalid_patch"
+    assert result.outputs["patch_generation"]["paid_responses"] == 1
+    assert Decimal(result.outputs["patch_generation"]["settled_cost_usd"]) > 0
+
+
+def test_model_task_without_model_provider_fails_without_predefined_fallback(git_repo, tmp_path):
+    head = git(git_repo, "rev-parse", "HEAD")
+
+    def forbidden_patch_provider(task, context):
+        raise AssertionError("predefined patch provider must not run for model tasks")
+
+    agent = ImplementerAgent(
+        git_repo,
+        status_provider=lambda **kwargs: status_report(head=head),
+        patch_provider=forbidden_patch_provider,
+    )
+    result = asyncio.run(invoke_task_agent(
+        agent,
+        model_task(),
+        implement_context("missing-model", git_repo),
+    ))
+    assert result.status == "failed"
+    assert result.reason == "model_patch_provider_required"
+    assert "patch_generation" not in result.outputs
+
+
+def test_head_change_during_model_generation_blocks_apply(git_repo, tmp_path):
+    original_head = git(git_repo, "rev-parse", "HEAD")
+    model_provider, mock_provider = patch_stack(tmp_path, text=app_patch())
+    inner_generate = model_provider.generate_patch
+
+    async def generate_with_head_drift(*args, **kwargs):
+        git(git_repo, "commit", "--allow-empty", "-m", "drift")
+        return await inner_generate(*args, **kwargs)
+
+    model_provider.generate_patch = generate_with_head_drift
+
+    agent = ImplementerAgent(
+        git_repo,
+        status_provider=lambda **kwargs: status_report(
+            head=git(git_repo, "rev-parse", "HEAD"),
+        ),
+        model_patch_provider=model_provider,
+    )
+    result = asyncio.run(invoke_task_agent(
+        agent,
+        model_task(),
+        implement_context("head-drift", git_repo),
+    ))
+    assert result.status == "failed"
+    assert result.reason == "head_changed_during_patch_generation"
+    assert (git_repo / "src" / "app.py").read_text(encoding="utf-8") == "print('hello')\n"
+    assert result.outputs["patch_generation"]["paid_responses"] == 1
+    mock_provider.generate.assert_awaited_once()
+
+
+def test_branch_change_during_model_generation_blocks_apply(git_repo, tmp_path):
+    git(git_repo, "branch", "other-branch")
+    model_provider, mock_provider = patch_stack(tmp_path, text=app_patch())
+    inner_generate = model_provider.generate_patch
+
+    async def generate_with_branch_drift(*args, **kwargs):
+        git(git_repo, "switch", "other-branch")
+        return await inner_generate(*args, **kwargs)
+
+    model_provider.generate_patch = generate_with_branch_drift
+
+    agent = ImplementerAgent(
+        git_repo,
+        status_provider=lambda **kwargs: {
+            "operation": "status",
+            "status": "ok",
+            "after": {
+                "branch": git(git_repo, "rev-parse", "--abbrev-ref", "HEAD"),
+                "commit": git(git_repo, "rev-parse", "HEAD"),
+                "dirty": False,
+                "issues": [],
+            },
+        },
+        model_patch_provider=model_provider,
+    )
+    result = asyncio.run(invoke_task_agent(
+        agent,
+        model_task(),
+        implement_context("branch-drift", git_repo),
+    ))
+    assert result.status == "failed"
+    assert result.reason == "branch_changed_during_patch_generation"
+    assert (git_repo / "src" / "app.py").read_text(encoding="utf-8") == "print('hello')\n"
+    assert result.outputs["patch_generation"]["paid_responses"] == 1
+    mock_provider.generate.assert_awaited_once()
+
+
+def test_source_change_during_model_generation_blocks_apply(git_repo, tmp_path):
+    head = git(git_repo, "rev-parse", "HEAD")
+    model_provider, mock_provider = patch_stack(tmp_path, text=app_patch())
+    repo = git_repo
+
+    async def generate_with_source_tamper(_self, context, *, repo_root, allowed_paths, max_loc_delta):
+        patch_text, inspection = await ModelPatchProvider.generate_patch(
+            model_provider,
+            context,
+            repo_root=repo_root,
+            allowed_paths=allowed_paths,
+            max_loc_delta=max_loc_delta,
+        )
+        (repo / "src" / "app.py").write_text("print('tampered')\n", encoding="utf-8")
+        return patch_text, inspection
+
+    model_provider.generate_patch = generate_with_source_tamper.__get__(
+        model_provider,
+        ModelPatchProvider,
+    )
+
+    agent = ImplementerAgent(
+        git_repo,
+        status_provider=lambda **kwargs: status_report(head=head),
+        model_patch_provider=model_provider,
+    )
+    result = asyncio.run(invoke_task_agent(
+        agent,
+        model_task(),
+        implement_context("source-drift", git_repo),
+    ))
+    assert result.status == "failed"
+    assert result.reason == "source_fingerprint_changed"
+    assert "world" not in (git_repo / "src" / "app.py").read_text(encoding="utf-8")
+    assert result.outputs["patch_generation"]["paid_responses"] == 1
+    mock_provider.generate.assert_awaited_once()
+
+
 def test_invalid_model_patch_rejected_without_mutation(git_repo, tmp_path):
     head = git(git_repo, "rev-parse", "HEAD")
     original = (git_repo / "src" / "app.py").read_text(encoding="utf-8")
@@ -160,7 +305,7 @@ def test_invalid_model_patch_rejected_without_mutation(git_repo, tmp_path):
     assert (git_repo / "src" / "app.py").read_text(encoding="utf-8") == original
     assert git(git_repo, "rev-parse", "HEAD") == head
     assert git(git_repo, "status", "--porcelain") == ""
-    assert model_provider.patch_usage()["paid_responses"] == 1
+    assert result.outputs["patch_generation"]["paid_responses"] == 1
     mock_provider.generate.assert_awaited_once()
 
 

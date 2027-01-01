@@ -69,6 +69,7 @@ class ImplementerAgent:
             reason, outputs = continuity
             return _failed(task, reason, outputs=outputs)
 
+        model_provider = self._model_provider_for_task(task)
         try:
             patch_text, patch_usage = await self._resolve_patch_text(
                 task,
@@ -78,11 +79,23 @@ class ImplementerAgent:
                 max_loc_delta=max_loc_delta,
             )
         except DevelopmentError as error:
-            return _failed(task, str(error))
+            return _failed(
+                task,
+                str(error),
+                outputs=_patch_generation_outputs(model_provider),
+            )
         except PermissionError:
-            return _failed(task, "patch_approval_declined")
+            return _failed(
+                task,
+                "patch_approval_declined",
+                outputs=_patch_generation_outputs(model_provider),
+            )
         except BudgetExceeded:
-            return _failed(task, "budget_exceeded")
+            return _failed(
+                task,
+                "budget_exceeded",
+                outputs=_patch_generation_outputs(model_provider),
+            )
 
         try:
             inspection = apply_predefined_patch(
@@ -93,7 +106,11 @@ class ImplementerAgent:
                 protected_paths=[checklist_path_for_branch(before["branch"])],
             )
         except DevelopmentError as error:
-            return _failed(task, str(error))
+            return _failed(
+                task,
+                str(error),
+                outputs=_merge_patch_usage(_patch_generation_outputs(model_provider), patch_usage),
+            )
 
         after_head = _git_head(self._repo_root)
         after_branch = _git_branch(self._repo_root)
@@ -144,7 +161,7 @@ class ImplementerAgent:
         allowed_paths: list[str],
         max_loc_delta: int,
     ) -> tuple[str, dict[str, Any] | None]:
-        if _uses_model_patch_provider(task, self._model_patch_provider):
+        if _requests_model_generation(task):
             return await self._model_generated_patch_text(
                 task,
                 before=before,
@@ -191,8 +208,10 @@ class ImplementerAgent:
         after, worktree_reason = _snapshot_worktree(self._status_provider)
         if worktree_reason is not None:
             raise DevelopmentError(worktree_reason)
-        if after["branch"] != before["branch"] or after["head"] != before["head"]:
-            raise DevelopmentError("worktree_changed_during_patch_generation")
+        if after["branch"] != before["branch"]:
+            raise DevelopmentError("branch_changed_during_patch_generation")
+        if after["head"] != before["head"]:
+            raise DevelopmentError("head_changed_during_patch_generation")
 
         for path, expected in source_fingerprints.items():
             actual = fingerprint_worktree_file(self._repo_root, path)
@@ -201,13 +220,34 @@ class ImplementerAgent:
 
         return patch_text, provider.patch_usage()
 
+    def _model_provider_for_task(self, task: TaskSpec) -> ModelPatchProvider | None:
+        if not _requests_model_generation(task):
+            return None
+        return self._model_patch_provider
 
-def _uses_model_patch_provider(task: TaskSpec, provider: ModelPatchProvider | None) -> bool:
-    return provider is not None and "source_files" in task.specification
+
+def _requests_model_generation(task: TaskSpec) -> bool:
+    return "source_files" in task.specification
 
 
 def _missing_patch_provider(task: TaskSpec, context: AgentExecutionContext) -> str:
     raise DevelopmentError("patch_required")
+
+
+def _patch_generation_outputs(provider: ModelPatchProvider | None) -> dict[str, Any]:
+    if provider is None:
+        return {}
+    usage = provider.patch_usage()
+    if not usage.get("gateway_called"):
+        return {}
+    return {"patch_generation": dict(usage)}
+
+
+def _merge_patch_usage(primary: dict[str, Any], patch_usage: dict[str, Any] | None) -> dict[str, Any]:
+    outputs = dict(primary)
+    if patch_usage is not None:
+        outputs["patch_generation"] = patch_usage
+    return outputs
 
 
 def _snapshot_worktree(
