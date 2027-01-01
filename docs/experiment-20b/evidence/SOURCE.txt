@@ -1,0 +1,7 @@
+Blender targeted captures from output/multimodal/fe2fd25a6e4948b685198625f8ed0dd7
+(examples/coordinated_wheel_demo.py --blender --yes at commit 74d31960579377ca35dcd34e318355ca7f50de67).
+
+assembly-four-view.png — tyre+rim assembly sheet (unchanged scope).
+full-assembly-four-view.png — five-mesh full_assembly capture (experiment 20B).
+
+Coordinator report: coordination_report.json in the preserved run directory under output/multimodal/.
