@@ -21,6 +21,7 @@ def create_disposable_model_patch_provider(
     output_tokens: int = 80,
     approve: Callable[[str], bool] | None = None,
     limit_usd: str = "1",
+    diagnostics_path: Path | None = None,
 ) -> tuple[ModelPatchProvider, SpendingLedger]:
     provider = SimpleNamespace(
         generate=AsyncMock(return_value=ModelResponse(patch_text, input_tokens, output_tokens)),
@@ -38,6 +39,7 @@ def create_disposable_model_patch_provider(
         gateway,
         approve=approve or (lambda _question: True),
         preflight=development_pricing_preflight(gateway),
+        diagnostics_path=diagnostics_path,
     )
     return model_provider, ledger
 

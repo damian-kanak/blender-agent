@@ -77,6 +77,9 @@ def test_model_e2e_rejected_patch_blocks_dependent_stages(model_e2e_workspace: P
 
     assert (model_e2e_workspace / "src" / "app.py").read_text(encoding="utf-8") == "print('hello')\n"
     assert document["acceptance"] is None
+    diagnostics = document.get("patch_diagnostics")
+    assert diagnostics is not None
+    assert diagnostics["patch_validation_failure"] == "invalid_patch"
     assert document["workflow"]["acceptance_claimed"] is False
     assert document["workflow"]["github_metadata_mode"] == "simulated"
     assert document["workflow"]["model_usage_mode"] == "simulated"

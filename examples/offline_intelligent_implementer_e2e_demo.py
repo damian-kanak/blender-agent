@@ -55,7 +55,9 @@ from blender_agent.development.live_implement_harness import (
     offline_simulated_patch_estimate,
     shared_spending_ledger_path,
 )
+from blender_agent.development.model_patch_diagnostics import DEMO_DIAGNOSTICS_FILENAME
 from blender_agent.development.offline_model_harness import create_disposable_model_patch_provider
+from blender_agent.development.patch_approval import read_patch_approval
 from blender_agent.development.specifications import DevelopmentError
 
 from examples.offline_development_e2e_demo import (
@@ -82,8 +84,18 @@ def _unexpected_predefined_patch(_task, _context) -> str:
 
 
 def default_approve(question: str) -> bool:
-    print(question, file=sys.stderr)
-    return input("Authorize one billed text request for patch generation? [y/N]: ").strip().lower() == "y"
+    return read_patch_approval(question)
+
+
+def demo_diagnostics_path(repo_root: Path) -> Path:
+    return repo_root / "output" / DEMO_DIAGNOSTICS_FILENAME
+
+
+def load_patch_diagnostics(repo_root: Path) -> dict[str, Any] | None:
+    path = demo_diagnostics_path(repo_root)
+    if not path.is_file():
+        return None
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 def patch_provider_mode(*, live: bool) -> str:
@@ -108,10 +120,12 @@ def coordination_run_kwargs(
 ) -> dict[str, Any]:
     if reject_patch and live:
         raise SystemExit("--reject-patch cannot be combined with --live")
+    diagnostics_path = demo_diagnostics_path(repo_root)
     if live:
         model_provider, ledger = create_live_model_patch_provider(
             project_root=REPO_ROOT,
             approve=approve or default_approve,
+            diagnostics_path=diagnostics_path,
         )
     else:
         ledger_path = repo_root / "output" / "simulated_patch_ledger.json"
@@ -120,6 +134,7 @@ def coordination_run_kwargs(
             ledger_path,
             patch_text=patch_text,
             approve=approve,
+            diagnostics_path=diagnostics_path,
         )
     return {
         "run_id": run_id,
@@ -164,6 +179,7 @@ def build_json_report(
         "test_results": test_results_summary(report),
         "acceptance": load_acceptance_file(repo_root),
         "patch_billing": patch_billing,
+        "patch_diagnostics": load_patch_diagnostics(repo_root),
         "cost_estimate": cost_estimate,
         "workflow": intelligent_implement_workflow_execution_metadata(
             simulated_github_pr=True,

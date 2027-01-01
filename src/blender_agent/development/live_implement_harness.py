@@ -120,6 +120,7 @@ def create_live_model_patch_provider(
     approve: Callable[[str], bool],
     config_loader: Callable[[], dict[str, str]] | None = None,
     max_output_tokens: int = _DEFAULT_MAX_OUTPUT_TOKENS,
+    diagnostics_path: Path | None = None,
 ) -> tuple[ModelPatchProvider, SpendingLedger]:
     ledger_path = shared_spending_ledger_path(project_root=project_root)
     snapshot = live_implement_pricing_snapshot(ledger_path, config_loader=config_loader)
@@ -146,6 +147,7 @@ def create_live_model_patch_provider(
         approve=approve,
         preflight=preflight,
         max_output_tokens=max_output_tokens,
+        diagnostics_path=diagnostics_path,
     )
     return model_provider, ledger
 

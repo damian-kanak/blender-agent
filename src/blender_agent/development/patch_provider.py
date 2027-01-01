@@ -18,6 +18,7 @@ from blender_agent.development.patch import (
     inspect_unified_diff,
     validate_patch_against_scope,
 )
+from blender_agent.development.model_patch_diagnostics import write_model_patch_diagnostics
 from blender_agent.development.specifications import DevelopmentError
 from blender_agent.llm.gateway import ModelGateway, ModelResponse
 
@@ -47,8 +48,10 @@ _ZERO_USAGE: dict[str, Any] = {
 
 def build_patch_prompt(context: BoundedImplementationContext) -> str:
     sections = [
-        "Return only a unified git diff that implements the task. "
-        "No prose, commentary, or markdown fences.",
+        "Return only a valid unified git diff in POSIX patch format that implements the task.",
+        "The response must start with a line: diff --git a/<path> b/<path>",
+        "Include --- and +++ file headers and @@ hunk headers for each changed file.",
+        "Do not include prose, commentary, or markdown code fences outside the diff.",
         f"Task:\n{context.instruction.strip()}",
         "Current source files:",
     ]
@@ -100,11 +103,13 @@ class ModelPatchProvider:
         *,
         preflight: Callable[[], dict[str, Any]] | None = None,
         max_output_tokens: int = _DEFAULT_MAX_OUTPUT_TOKENS,
+        diagnostics_path: Path | None = None,
     ):
         self.gateway = gateway
         self.approve = approve
         self.preflight = preflight
         self.max_output_tokens = max_output_tokens
+        self._diagnostics_path = diagnostics_path
         self._usage = dict(_ZERO_USAGE)
 
     def patch_usage(self) -> dict[str, Any]:
@@ -134,20 +139,34 @@ class ModelPatchProvider:
         )
         self._record_gateway_response(response, quote)
 
-        patch_text = extract_unified_diff(response.text)
-        inspection = inspect_unified_diff(patch_text, repo_root=repo_root)
         try:
+            patch_text = extract_unified_diff(response.text)
+            inspection = inspect_unified_diff(patch_text, repo_root=repo_root)
             validate_patch_against_scope(
                 inspection,
                 allowed_paths=allowed_paths,
                 max_loc_delta=max_loc_delta,
                 repo_root=repo_root,
             )
-        except DevelopmentError:
+        except DevelopmentError as error:
             self._usage["patch_validated"] = False
+            self._usage["patch_validation_failure"] = str(error)
+            self._persist_patch_diagnostics(response, str(error))
             raise
         self._usage["patch_validated"] = True
         return patch_text, inspection
+
+    def _persist_patch_diagnostics(self, response: ModelResponse, failure_reason: str) -> None:
+        if self._diagnostics_path is None:
+            return
+        write_model_patch_diagnostics(
+            self._diagnostics_path,
+            raw_model_response=response.text,
+            validation_failure=failure_reason,
+            input_tokens=response.input_tokens,
+            output_tokens=response.output_tokens,
+        )
+        self._usage["patch_diagnostics_path"] = str(self._diagnostics_path)
 
     def _quote_request(self, prompt: str) -> dict[str, Any]:
         if self.preflight is None:
