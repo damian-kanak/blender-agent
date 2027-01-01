@@ -252,6 +252,52 @@ def test_patch_generation_runs_never_embeds_model_response(repo):
     assert failed["failure_reason"] == "invalid_patch"
 
 
+def test_patch_generation_runs_include_recovery_artifacts(repo):
+    review = repo / "output/feature_patch_review/runs/recovered"
+    review.mkdir(parents=True)
+    (review / "preparation.json").write_text(json.dumps({"status": "patch_failed"}))
+    (review / "patch_recovery.json").write_text('{"patch_applicable": true}')
+    (review / "recovered_canonical.patch").write_text("diff --git a/a b/a\n")
+    report = json.loads(run(repo))
+    row, = [r for r in report["patch_generation_runs"] if r["run"] == "recovered"]
+    assert row["artifacts"]["patch_recovery"].endswith("patch_recovery.json")
+    assert row["artifacts"]["recovered_canonical_patch"].endswith("recovered_canonical.patch")
+    assert "diff --git" not in json.dumps(report)
+
+
+def test_patch_generation_runs_symlink_and_broken_artifacts(repo, tmp_path):
+    outside = tmp_path / "outside-secret.patch"
+    outside.write_text("top secret")
+    review = repo / "output/feature_patch_review/runs/symlinked"
+    review.mkdir(parents=True)
+    (review / "preparation.json").write_text(json.dumps({"status": "patch_prepared"}))
+    (review / "generated.patch").symlink_to(outside)
+    in_repo = repo / "output/in-repo.patch"
+    in_repo.parent.mkdir(parents=True, exist_ok=True)
+    in_repo.write_text("diff --git\n")
+    (review / "recovered_canonical.patch").symlink_to(in_repo)
+    report = json.loads(run(repo))
+    assert report["branch"] == "main"
+    row, = [r for r in report["patch_generation_runs"] if r["run"] == "symlinked"]
+    assert row["record_status"] == "ok"
+    assert "generated_patch:symlink_outside_repo" in row["artifact_issues"]
+    assert "recovered_canonical_patch" in row["artifacts"]
+    assert "recovered_canonical_patch:symlink" in row["artifact_issues"]
+    assert "top secret" not in json.dumps(report)
+
+
+def test_patch_generation_symlinked_preparation_outside_repo(repo, tmp_path):
+    outside = tmp_path / "prep.json"
+    outside.write_text(json.dumps({"status": "patch_prepared"}))
+    review = repo / "output/feature_patch_review/runs/outside-prep"
+    review.mkdir(parents=True)
+    (review / "preparation.json").symlink_to(outside)
+    report = json.loads(run(repo))
+    row, = [r for r in report["patch_generation_runs"] if r["run"] == "outside-prep"]
+    assert row["record_status"] == "malformed"
+    assert row["detail"] == "preparation_symlink_outside_repo"
+
+
 def test_replaced_checkout_is_not_mistaken_for_clean_worktree(repo, tmp_path):
     linked = tmp_path / "replaced"
     git(repo, "worktree", "add", "--detach", str(linked))
