@@ -1,0 +1,10 @@
+{
+  "modelling_experiment": true,
+  "criteria": [
+    "Capture all five wheel meshes.",
+    "Preserve the existing tyre-and-rim assembly preview.",
+    "Save the new capture under captures/full_assembly/.",
+    "Include captures.full_assembly in the coordination report.",
+    "Verify offline tests and one real Blender run."
+  ]
+}
