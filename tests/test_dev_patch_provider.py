@@ -82,6 +82,26 @@ def test_extract_unified_diff_accepts_fenced_response():
     assert extract_unified_diff(fenced).startswith("diff --git")
 
 
+def test_approval_prompt_includes_cost_estimate(git_repo, tmp_path):
+    gateway, _ledger, _provider, _expected_cost = patch_gateway(tmp_path, text=app_patch())
+    questions: list[str] = []
+    patch_provider = ModelPatchProvider(
+        gateway,
+        approve=lambda question: questions.append(question) or False,
+        preflight=development_pricing_preflight(gateway),
+    )
+    with pytest.raises(PermissionError, match="patch_approval_declined"):
+        asyncio.run(patch_provider.generate_patch(
+            bounded_context(git_repo),
+            repo_root=git_repo,
+            allowed_paths=["src/"],
+            max_loc_delta=20,
+        ))
+    assert len(questions) == 1
+    assert "Estimated request cost" in questions[0]
+    assert "Remaining usable budget" in questions[0]
+
+
 def test_valid_patch_records_usage_and_validates_without_apply(git_repo, tmp_path):
     gateway, ledger, provider, expected_cost = patch_gateway(tmp_path, text=app_patch())
     patch_provider = ModelPatchProvider(
@@ -135,6 +155,68 @@ def test_declined_approval_skips_gateway_call(git_repo, tmp_path):
         preflight=development_pricing_preflight(gateway),
     )
     with pytest.raises(PermissionError, match="patch_approval_declined"):
+        asyncio.run(patch_provider.generate_patch(
+            bounded_context(git_repo),
+            repo_root=git_repo,
+            allowed_paths=["src/"],
+            max_loc_delta=20,
+        ))
+    assert patch_provider.patch_usage()["paid_responses"] == 0
+    assert ledger.totals()["spent"] == 0
+    provider.generate.assert_not_called()
+
+
+def test_missing_preflight_blocks_before_billing(git_repo, tmp_path):
+    gateway, ledger, provider, _expected_cost = patch_gateway(tmp_path, text=app_patch())
+    patch_provider = ModelPatchProvider(gateway, approve=lambda _question: True)
+    with pytest.raises(DevelopmentError, match="pricing_preflight_required"):
+        asyncio.run(patch_provider.generate_patch(
+            bounded_context(git_repo),
+            repo_root=git_repo,
+            allowed_paths=["src/"],
+            max_loc_delta=20,
+        ))
+    assert patch_provider.patch_usage()["paid_responses"] == 0
+    assert ledger.totals()["spent"] == 0
+    provider.generate.assert_not_called()
+
+
+def test_invalid_preflight_snapshot_blocks_before_billing(git_repo, tmp_path):
+    gateway, ledger, provider, _expected_cost = patch_gateway(tmp_path, text=app_patch())
+
+    def invalid_preflight():
+        return {"model": gateway.model, "input_rate": "2"}
+
+    patch_provider = ModelPatchProvider(
+        gateway,
+        approve=lambda _question: True,
+        preflight=invalid_preflight,
+    )
+    with pytest.raises(DevelopmentError, match="invalid_pricing_preflight"):
+        asyncio.run(patch_provider.generate_patch(
+            bounded_context(git_repo),
+            repo_root=git_repo,
+            allowed_paths=["src/"],
+            max_loc_delta=20,
+        ))
+    assert patch_provider.patch_usage()["paid_responses"] == 0
+    assert ledger.totals()["spent"] == 0
+    provider.generate.assert_not_called()
+
+
+def test_mismatched_preflight_pricing_blocks_before_billing(git_repo, tmp_path):
+    gateway, ledger, provider, _expected_cost = patch_gateway(tmp_path, text=app_patch())
+    patch_provider = ModelPatchProvider(
+        gateway,
+        approve=lambda _question: True,
+        preflight=lambda: {
+            "model": "other-model",
+            "input_rate": str(gateway.pricing.input_rate),
+            "output_rate": str(gateway.pricing.output_rate),
+            "available_usd": "1",
+        },
+    )
+    with pytest.raises(ValueError, match="inconsistent"):
         asyncio.run(patch_provider.generate_patch(
             bounded_context(git_repo),
             repo_root=git_repo,

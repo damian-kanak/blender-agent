@@ -23,10 +23,12 @@ _APPROVE_QUESTION = (
     "({input_tokens} estimated input tokens, {max_output} max output tokens). "
     "Authorize one billed text request for patch generation?"
 )
-_FALLBACK_APPROVE_QUESTION = (
-    "Authorize one billed text request for patch generation "
-    "(maximum {max_output} output tokens)?"
-)
+_REQUIRED_PREFLIGHT_KEYS = frozenset({
+    "model",
+    "input_rate",
+    "output_rate",
+    "available_usd",
+})
 _AGENT_ID = "dev-patch-generator"
 _DEFAULT_MAX_OUTPUT_TOKENS = 4096
 _DIFF_FENCE = re.compile(r"```(?:diff)?\s*\n(.*?)```", re.DOTALL | re.IGNORECASE)
@@ -120,8 +122,7 @@ class ModelPatchProvider:
         if not self.approve(question):
             raise PermissionError("patch_approval_declined")
 
-        if quote is not None:
-            apply_verified_pricing(self.gateway, quote)
+        apply_verified_pricing(self.gateway, quote)
 
         response = await self.gateway.generate(
             agent=_AGENT_ID,
@@ -145,18 +146,20 @@ class ModelPatchProvider:
         self._usage["patch_validated"] = True
         return patch_text, inspection
 
-    def _quote_request(self, prompt: str) -> dict[str, Any] | None:
+    def _quote_request(self, prompt: str) -> dict[str, Any]:
         if self.preflight is None:
-            return None
-        return quote_paid_request(
+            raise DevelopmentError("pricing_preflight_required")
+        snapshot = self.preflight()
+        _validate_pricing_preflight(snapshot)
+        quote = quote_paid_request(
             prompt,
             self.preflight,
             max_output_tokens=self.max_output_tokens,
         )
+        quote["pricing_preflight"] = snapshot
+        return quote
 
-    def _approval_question(self, quote: dict[str, Any] | None) -> str:
-        if quote is None:
-            return _FALLBACK_APPROVE_QUESTION.format(max_output=self.max_output_tokens)
+    def _approval_question(self, quote: dict[str, Any]) -> str:
         return _APPROVE_QUESTION.format(
             available=quote["available_usd"],
             estimate=quote["estimated_cost_usd"],
@@ -167,7 +170,7 @@ class ModelPatchProvider:
     def _record_gateway_response(
         self,
         response: ModelResponse,
-        quote: dict[str, Any] | None,
+        quote: dict[str, Any],
     ) -> None:
         cost = self.gateway.pricing.calculate(response.input_tokens, response.output_tokens)
         self._usage = {
@@ -180,6 +183,17 @@ class ModelPatchProvider:
             "gateway_called": True,
             "patch_validated": False,
         }
-        if quote is not None:
-            self._usage["estimated_cost_usd"] = quote["estimated_cost_usd"]
-            self._usage["available_usd"] = quote["available_usd"]
+        self._usage["estimated_cost_usd"] = quote["estimated_cost_usd"]
+        self._usage["available_usd"] = quote["available_usd"]
+
+
+def _validate_pricing_preflight(snapshot: object) -> None:
+    if not isinstance(snapshot, dict):
+        raise DevelopmentError("invalid_pricing_preflight")
+    missing = _REQUIRED_PREFLIGHT_KEYS - set(snapshot)
+    if missing:
+        raise DevelopmentError("invalid_pricing_preflight")
+    for key in _REQUIRED_PREFLIGHT_KEYS:
+        value = snapshot[key]
+        if not isinstance(value, str) or not value.strip():
+            raise DevelopmentError("invalid_pricing_preflight")
