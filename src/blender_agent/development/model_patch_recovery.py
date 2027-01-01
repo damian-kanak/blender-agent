@@ -14,8 +14,12 @@ from blender_agent.development.fingerprints import fingerprint_worktree_file
 from blender_agent.development.model_patch_diagnostics import DEMO_DIAGNOSTICS_FILENAME
 from blender_agent.development.patch import (
     PatchInspection,
+    _assert_safe_worktree_path,
+    _is_acceptance_checklist_path,
+    _normalize_repo_path,
     apply_predefined_patch,
     inspect_unified_diff,
+    path_is_allowed,
     validate_patch_against_scope,
 )
 from blender_agent.development.patch_provider import extract_unified_diff
@@ -24,6 +28,41 @@ from blender_agent.development.specifications import DevelopmentError
 RECOVERED_CANONICAL_PATCH_FILENAME = "recovered_canonical.patch"
 PATCH_RECOVERY_REPORT_FILENAME = "patch_recovery.json"
 SOURCE_FINGERPRINTS_FILENAME = "source_fingerprints.json"
+
+
+def _validate_manifest_file_path(
+    project_root: Path,
+    raw_path: str,
+    allowed_paths: list[str],
+) -> str:
+    """Reject unsafe manifest paths before any project-root read or write."""
+    normalized = _normalize_repo_path(raw_path)
+    if _is_acceptance_checklist_path(normalized):
+        raise DevelopmentError("protected_checklist_path")
+    if not path_is_allowed(normalized, allowed_paths):
+        raise DevelopmentError("path_outside_scope")
+    _assert_safe_worktree_path(project_root.resolve(), normalized)
+    return normalized
+
+
+def _validate_manifest_files(
+    project_root: Path,
+    files: object,
+    allowed_paths: list[str],
+) -> list[dict[str, str]]:
+    if not isinstance(files, list) or not files:
+        raise DevelopmentError("source_fingerprints_required")
+    validated: list[dict[str, str]] = []
+    for entry in files:
+        if not isinstance(entry, dict):
+            raise DevelopmentError("source_fingerprints_required")
+        path = entry.get("path")
+        fingerprint = entry.get("fingerprint")
+        if not isinstance(path, str) or not isinstance(fingerprint, str):
+            raise DevelopmentError("source_fingerprints_required")
+        normalized = _validate_manifest_file_path(project_root, path, allowed_paths)
+        validated.append({"path": normalized, "fingerprint": fingerprint})
+    return validated
 
 
 def _run_git(repo_root: Path, *args: str, input_text: str | None = None) -> str:
@@ -49,6 +88,7 @@ def resolve_source_bytes_at_fingerprint(
     revision: str | None = None,
 ) -> bytes:
     """Return file bytes matching fingerprint from the worktree or a named revision."""
+    relative_path = _normalize_repo_path(relative_path)
     if fingerprint_worktree_file(project_root, relative_path) == fingerprint:
         return (project_root / relative_path).read_bytes()
     if revision:
@@ -137,9 +177,11 @@ def recover_canonical_patch(
     max_loc_delta: int,
 ) -> dict[str, Any]:
     """Recount-apply the raw response on a fingerprint-matched repo and validate the canonical diff."""
-    files = source_fingerprints.get("files")
-    if not isinstance(files, list):
-        raise DevelopmentError("source_fingerprints_required")
+    files = _validate_manifest_files(
+        project_root,
+        source_fingerprints.get("files"),
+        allowed_paths,
+    )
     revision = source_fingerprints.get("head")
     revision_str = str(revision) if isinstance(revision, str) else None
     branch = source_fingerprints.get("branch")
@@ -216,11 +258,19 @@ def _inspection_payload(inspection: PatchInspection | None) -> dict[str, Any] | 
     }
 
 
-def load_source_fingerprints(review_dir: Path) -> dict[str, Any]:
+def load_source_fingerprints(
+    review_dir: Path,
+    *,
+    project_root: Path,
+    allowed_paths: list[str],
+) -> dict[str, Any]:
     path = review_dir / SOURCE_FINGERPRINTS_FILENAME
     if not path.is_file():
         raise DevelopmentError("source_fingerprints_missing")
-    return json.loads(path.read_text(encoding="utf-8"))
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    if isinstance(payload, dict):
+        _validate_manifest_files(project_root, payload.get("files"), allowed_paths)
+    return payload
 
 
 def write_patch_recovery_artifacts(
@@ -263,7 +313,11 @@ def recover_from_review_directory(
     raw = diagnostics.get("raw_model_response_redacted")
     if not isinstance(raw, str):
         raise DevelopmentError("model_patch_diagnostics_missing")
-    source_fingerprints = load_source_fingerprints(review_dir)
+    source_fingerprints = load_source_fingerprints(
+        review_dir,
+        project_root=project_root,
+        allowed_paths=allowed_paths,
+    )
     recovery = recover_canonical_patch(
         raw,
         project_root=project_root,
