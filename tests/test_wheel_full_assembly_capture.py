@@ -10,6 +10,7 @@ from blender_agent.coordination import wheel_agents, wheel_blender
 from blender_agent.coordination.wheel_blender import (
     MESH_CAPTURE_KEYS,
     capture_wheel_blender_evidence,
+    expected_full_assembly_mesh_targets,
     mesh_capture_targets,
     run_coordinated_wheel_assembly,
 )
@@ -106,7 +107,7 @@ def test_capture_wheel_blender_evidence_writes_full_assembly_folder(tmp_path, mo
     assert full_dir.is_dir(), "expected captures/full_assembly/ on disk"
     assert (full_dir / "angles_0.png").is_file()
     assert captures["full_assembly"] is not None
-    assert len(captures["full_assembly"]["targets"]) == 5
+    assert captures["full_assembly"]["targets"] == expected_full_assembly_mesh_targets(state)
 
 
 def test_capture_wheel_blender_evidence_keeps_tyres_and_rim_assembly(tmp_path, monkeypatch):
@@ -135,7 +136,7 @@ def test_coordinated_blender_report_includes_full_assembly_capture(tmp_path, mon
     _monkeypatch_successful_blender_measure(monkeypatch)
     _monkeypatch_capture(monkeypatch)
 
-    _, _, document = asyncio.run(run_coordinated_wheel_assembly(
+    _, state, document = asyncio.run(run_coordinated_wheel_assembly(
         tmp_path / "full-assembly",
         run_id="20b-spec",
         session=session,
@@ -146,6 +147,6 @@ def test_coordinated_blender_report_includes_full_assembly_capture(tmp_path, mon
     assert document["status"] == "success"
     full = document["captures"].get("full_assembly")
     assert full is not None, "coordination report must include captures.full_assembly"
-    assert len(full["targets"]) == 5
+    assert full["targets"] == expected_full_assembly_mesh_targets(state)
     preview = tmp_path / "full-assembly" / "captures" / "full_assembly" / "angles_0.png"
     assert preview.is_file()
