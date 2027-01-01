@@ -33,7 +33,14 @@ def proposal_prompt(instruction, scene, feedback=None):
 
 
 def quote_paid_request(prompt, preflight, max_output_tokens=MAX_OUTPUT_TOKENS):
-    snapshot = preflight()
+    return quote_paid_request_from_snapshot(
+        prompt,
+        preflight(),
+        max_output_tokens=max_output_tokens,
+    )
+
+
+def quote_paid_request_from_snapshot(prompt, snapshot, *, max_output_tokens=MAX_OUTPUT_TOKENS):
     pricing = ModelPricing(Decimal(snapshot["input_rate"]), Decimal(snapshot["output_rate"]))
     estimated_input_tokens = TokenEstimator().estimate(prompt)
     estimated_cost = pricing.calculate(estimated_input_tokens, max_output_tokens)

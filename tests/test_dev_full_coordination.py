@@ -128,11 +128,14 @@ def wrong_app_patch() -> str:
 
 
 def test_full_coordination_metadata_labels_simulated_evidence():
-    meta = full_workflow_execution_metadata(simulated_github_pr=True)
+    meta = full_workflow_execution_metadata(simulated_github_pr=True, workflow_succeeded=True)
     assert meta["workflow_mode"] == "full"
     assert meta["simulated_evidence"] is True
     assert meta["evidence_label"] == "simulated_github_pr_metadata"
+    assert meta["acceptance_claimed"] is True
     assert meta["stages"] == list(FULL_COORDINATION_TASK_IDS)
+    failed_meta = full_workflow_execution_metadata(simulated_github_pr=True, workflow_succeeded=False)
+    assert failed_meta["acceptance_claimed"] is False
 
 
 def test_full_coordination_runs_eight_agents_through_handoff(coordination_repo: Path):
