@@ -68,14 +68,17 @@ Their workflow verdict alone cannot certify acceptance for a commit.
 `patch_generation_runs` lists wheel feature patch preparation runs discovered
 under `output/feature_patch_review/runs/<run-id>/`, plus a legacy
 `_review_root` entry when `output/feature_patch_review/preparation.json`
-exists. Each row reports run ID, preparation `status`, optional
-`failure_reason`, a `cost` summary (recorded, estimate-only, or missing),
-artifact paths (including `patch_recovery.json` and
-`recovered_canonical.patch` when present), and `record_status` (`ok`, `missing`,
-or `malformed`). Unreadable files, symlinks outside the repo, and per-run
-inspection errors are reported in `artifact_issues` or `detail` without
-aborting the overall inspection. Diagnostics and patch bodies are not inlined;
-model text and credentials never appear in the inspector JSON.
+exists. Each row reports run ID, top-level `status`/`failure_reason`/`cost` when
+preparation is well-formed, independent `records` for preparation, diagnostics
+and recovery (each with artifact path, failure reason and cost view), artifact
+paths (including `patch_recovery.json` and `recovered_canonical.patch` when
+present), and `record_status` (`ok`, `partial`, `missing`, or `malformed`).
+Legacy `_review_root` includes a provenance note that co-located artifacts may
+span separate requests. Settled costs without billing evidence report as
+`unknown`, not zero. Unreadable files, symlinks outside the repo, and per-run
+inspection errors are reported in `artifact_issues` or `detail` without aborting
+the overall inspection. Diagnostics and patch bodies are not inlined; model text
+and credentials never appear in the inspector JSON.
 
 Run `uv run pytest -q tests/test_project_state.py` for isolated Git fixtures
 and `uv run pytest -q` for the full regression suite.

@@ -207,7 +207,7 @@ def test_patch_generation_runs_discover_run_and_legacy_root(repo):
     prepared = runs["20260101T120000-abc123"]
     assert prepared["record_status"] == "ok"
     assert prepared["status"] == "patch_prepared"
-    assert prepared["failure_reason"] is None
+    assert prepared.get("failure_reason") is None
     assert prepared["cost"]["status"] == "recorded"
     assert prepared["cost"]["settled_cost_usd"] == "0.00061"
     assert prepared["artifacts"]["generated_patch"].endswith("generated.patch")
@@ -226,8 +226,8 @@ def test_patch_generation_runs_malformed_and_missing_preparation(repo):
     runs = {row["run"]: row for row in report["patch_generation_runs"]}
     assert runs["bad-run"]["record_status"] == "malformed"
     assert runs["bad-run"]["detail"] == "preparation_unreadable"
-    assert runs["empty-run"]["record_status"] == "missing"
-    assert runs["empty-run"]["detail"] == "preparation_missing"
+    assert runs["empty-run"]["record_status"] == "partial"
+    assert runs["empty-run"]["records"]["diagnostics"]["failure_reason"] == "invalid_patch"
 
 
 def test_patch_generation_runs_never_embeds_model_response(repo):
@@ -248,8 +248,9 @@ def test_patch_generation_runs_never_embeds_model_response(repo):
     assert "diff --git a/secret" not in payload
     runs = json.loads(payload)["patch_generation_runs"]
     failed, = [row for row in runs if row["run"] == "failed-live"]
-    assert failed["diagnostics"] == "present"
+    assert failed["records"]["diagnostics"]["record_status"] == "ok"
     assert failed["failure_reason"] == "invalid_patch"
+    assert failed["records"]["diagnostics"]["failure_reason"] == "invalid_patch"
 
 
 def test_patch_generation_runs_include_recovery_artifacts(repo):
@@ -296,6 +297,45 @@ def test_patch_generation_symlinked_preparation_outside_repo(repo, tmp_path):
     row, = [r for r in report["patch_generation_runs"] if r["run"] == "outside-prep"]
     assert row["record_status"] == "malformed"
     assert row["detail"] == "preparation_symlink_outside_repo"
+
+
+def test_legacy_review_root_independent_artifact_records(repo):
+    review = repo / "output/feature_patch_review"
+    review.mkdir(parents=True)
+    (review / "preparation.json").write_text(json.dumps({
+        "feature": "wheel_full_assembly_capture",
+        "branch": "experiment-20b-first-real-feature",
+        "head": "4679c47c1db720d25d07e8cefdee2a66eb3e6606",
+        "estimate": {"billing_mode": "live", "estimated_cost_usd": "0.0023438"},
+        "patch_billing": None,
+    }))
+    (review / "model_patch_diagnostics.json").write_text(json.dumps({
+        "patch_validation_failure": "invalid_patch",
+        "input_tokens": 2387,
+        "output_tokens": 735,
+        "raw_model_response_redacted": "diff --git a/leak",
+    }))
+    (review / "patch_recovery.json").write_text(json.dumps({
+        "patch_applicable": True,
+        "original_patch_validation_failure": "invalid_patch",
+        "recovery_method": "git_apply_recount_then_diff_head",
+        "source_head": "4679c47c1db720d25d07e8cefdee2a66eb3e6606",
+        "recovered_canonical_patch": "diff --git a/secret b/secret\\n+leaked",
+    }))
+    payload = run(repo).decode()
+    report = json.loads(payload)
+    row, = [r for r in report["patch_generation_runs"] if r["run"] == "_review_root"]
+    assert row["record_status"] == "partial"
+    assert row["provenance"] == "legacy_review_root_artifacts_not_assumed_same_request"
+    assert row["records"]["preparation"]["detail"] == "preparation_status_missing"
+    assert row["records"]["preparation"]["cost"]["status"] == "unknown"
+    assert row["records"]["diagnostics"]["failure_reason"] == "invalid_patch"
+    assert row["records"]["diagnostics"]["cost"]["status"] == "unknown"
+    assert row["records"]["recovery"]["outcome"] == "recovered"
+    assert row["records"]["recovery"]["failure_reason"] == "invalid_patch"
+    assert "recovered_canonical_patch" not in payload
+    assert "leaked" not in payload
+    assert "diff --git a/secret" not in payload
 
 
 def test_patch_generation_rejects_external_run_directory_symlink(repo, tmp_path):
