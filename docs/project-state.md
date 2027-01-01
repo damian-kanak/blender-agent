@@ -65,5 +65,14 @@ malformed records are `invalid`. Historical Experiment 14B reports under
 `output/orchestration/*/report.json` appear separately as unverified context.
 Their workflow verdict alone cannot certify acceptance for a commit.
 
+`patch_generation_runs` lists wheel feature patch preparation runs discovered
+under `output/feature_patch_review/runs/<run-id>/`, plus a legacy
+`_review_root` entry when `output/feature_patch_review/preparation.json`
+exists. Each row reports run ID, preparation `status`, optional
+`failure_reason`, a `cost` summary (recorded, estimate-only, or missing),
+artifact paths, and `record_status` (`ok`, `missing`, or `malformed`).
+Diagnostics files are not inlined; model text and credentials never appear in
+the inspector JSON.
+
 Run `uv run pytest -q tests/test_project_state.py` for isolated Git fixtures
 and `uv run pytest -q` for the full regression suite.

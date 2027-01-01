@@ -146,6 +146,153 @@ def evidence(path, head):
         return {"status": "invalid"}
 
 
+PATCH_GENERATION_REVIEW_DIR = Path("output/feature_patch_review")
+PATCH_GENERATION_RUNS_DIR = PATCH_GENERATION_REVIEW_DIR / "runs"
+PATCH_ARTIFACT_NAMES = (
+    "preparation.json",
+    "source_fingerprints.json",
+    "generated.patch",
+    "model_patch_diagnostics.json",
+)
+def _repo_relative(root, path):
+    resolved = path.resolve()
+    base = root.resolve()
+    require = str(resolved).startswith(str(base) + os.sep) or resolved == base
+    if not require:
+        raise ValueError("artifact outside repository")
+    return resolved.relative_to(base).as_posix()
+
+
+def _cost_summary(preparation):
+    billing = preparation.get("patch_billing")
+    if isinstance(billing, dict) and billing:
+        settled = billing.get("settled_cost_usd")
+        paid = billing.get("paid_responses")
+        mode = billing.get("billing_mode")
+        if settled is None and paid is None:
+            return {"status": "missing"}
+        return {
+            "status": "recorded",
+            "billing_mode": mode if isinstance(mode, str) else None,
+            "settled_cost_usd": str(settled) if settled is not None else None,
+            "paid_responses": paid if isinstance(paid, int) else None,
+        }
+    estimate = preparation.get("estimate")
+    if isinstance(estimate, dict) and estimate.get("billing_mode"):
+        return {
+            "status": "estimate_only",
+            "billing_mode": estimate.get("billing_mode"),
+            "estimated_maximum_cost_usd": estimate.get("estimated_maximum_cost_usd")
+            or estimate.get("estimated_cost_usd"),
+        }
+    return {"status": "missing"}
+
+
+def _artifact_paths(root, run_dir):
+    keys = {
+        "preparation.json": "preparation",
+        "source_fingerprints.json": "source_fingerprints",
+        "generated.patch": "generated_patch",
+        "model_patch_diagnostics.json": "model_patch_diagnostics",
+    }
+    paths = {}
+    for name, key in keys.items():
+        candidate = run_dir / name
+        if candidate.is_file():
+            paths[key] = _repo_relative(root, candidate)
+    return paths
+
+
+def _load_preparation(path):
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None, "preparation_unreadable"
+    if not isinstance(data, dict):
+        return None, "preparation_not_object"
+    status = data.get("status")
+    if not isinstance(status, str) or not status.strip():
+        return None, "preparation_status_missing"
+    return data, None
+
+
+def _diagnostics_record_status(run_dir):
+    path = run_dir / "model_patch_diagnostics.json"
+    if not path.is_file():
+        return None, None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return "malformed", "diagnostics_unreadable"
+    if not isinstance(data, dict):
+        return "malformed", "diagnostics_not_object"
+    if not isinstance(data.get("patch_validation_failure"), str):
+        return "malformed", "diagnostics_validation_failure_missing"
+    return "present", None
+
+
+def _patch_generation_run_record(root, run_id, run_dir):
+    preparation_path = run_dir / "preparation.json"
+    if not preparation_path.is_file():
+        return {
+            "run": run_id,
+            "record_status": "missing",
+            "detail": "preparation_missing",
+            "artifacts": _artifact_paths(root, run_dir),
+        }
+    preparation, error = _load_preparation(preparation_path)
+    if error:
+        return {
+            "run": run_id,
+            "record_status": "malformed",
+            "detail": error,
+            "artifacts": _artifact_paths(root, run_dir),
+        }
+    failure = preparation.get("failure_reason")
+    if failure is None:
+        failure = preparation.get("patch_validation_failure")
+    if failure is not None and not isinstance(failure, str):
+        failure = None
+        detail = "failure_reason_invalid"
+    else:
+        detail = None
+    diagnostics_flag, diagnostics_error = _diagnostics_record_status(run_dir)
+    record = {
+        "run": run_id,
+        "record_status": "ok",
+        "status": preparation["status"],
+        "failure_reason": failure,
+        "cost": _cost_summary(preparation),
+        "artifacts": _artifact_paths(root, run_dir),
+    }
+    if detail:
+        record["record_status"] = "malformed"
+        record["detail"] = detail
+    if diagnostics_error:
+        record["record_status"] = "malformed"
+        record["detail"] = diagnostics_error
+    elif diagnostics_flag == "present":
+        record["diagnostics"] = "present"
+    return record
+
+
+def patch_generation_runs(root):
+    review_base = root / PATCH_GENERATION_REVIEW_DIR
+    if not review_base.is_dir():
+        return []
+    runs = []
+    runs_root = review_base / PATCH_GENERATION_RUNS_DIR.name
+    if runs_root.is_dir():
+        for entry in sorted(runs_root.iterdir(), key=lambda p: p.name):
+            if not entry.is_dir():
+                continue
+            runs.append(_patch_generation_run_record(root, entry.name, entry))
+    legacy_preparation = review_base / "preparation.json"
+    if legacy_preparation.is_file():
+        runs.append(_patch_generation_run_record(root, "_review_root", review_base))
+    return runs
+
+
 def legacy_runs(root):
     runs = []
     for path in sorted(root.glob("output/orchestration/*/report.json")):
@@ -213,6 +360,7 @@ def inspect(root, online=False):
         raise ValueError("HEAD changed during inspection; repeat the command")
     return {"branch": branch, "commit": head, "dirty": dirty, "changes": changes,
             "worktrees": trees, "remote": remote, "pr": pr, "evidence": records,
+            "patch_generation_runs": patch_generation_runs(root),
             "unverified_orchestration": legacy_runs(root), "issues": issues}
 
 
