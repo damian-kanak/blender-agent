@@ -9,10 +9,12 @@ artifact paths, and independent preparation/diagnostics/recovery records.
 Scope is inspector JSON only (21A.1). No recovery execution, paid API calls, or
 raw model response bodies in output.
 
-## Verification (tested SHA `de3463936b7528e57079a11a86b97715e61468e1`)
+## Verification
 
-Implementation for observability landed in `56177af` and `442470a`; the closing
-commit adds this verification note only.
+The tested full SHA is the branch HEAD recorded in `output/evidence/tests.json`
+and `output/evidence/acceptance.json` when `development.py finish` succeeds.
+Implementation for observability landed in `442470a` and `56177af`; later commits
+on this branch add documentation and close-out notes only.
 
 ### Automated (agent-recorded)
 
