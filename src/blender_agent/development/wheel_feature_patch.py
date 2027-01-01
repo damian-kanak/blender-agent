@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import secrets
 import subprocess
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +24,7 @@ from blender_agent.development.patch_provider import (
 from blender_agent.development.specifications import DevelopmentError
 
 WHEEL_FEATURE_PATCH_REVIEW_DIRNAME = "feature_patch_review"
+WHEEL_FEATURE_PATCH_RUNS_DIRNAME = "runs"
 GENERATED_PATCH_FILENAME = "generated.patch"
 WHEEL_FEATURE_PATCH_ALLOWED_PATHS = ("src/blender_agent/coordination/wheel_blender.py",)
 WHEEL_FEATURE_PATCH_MAX_LOC_DELTA = 200
@@ -69,6 +72,45 @@ def read_repo_revision(repo_root: Path) -> dict[str, str]:
 
 def patch_text_sha256(patch_text: str) -> str:
     return hashlib.sha256(patch_text.encode("utf-8")).hexdigest()
+
+
+def wheel_feature_patch_review_base(project_root: Path) -> Path:
+    return project_root / "output" / WHEEL_FEATURE_PATCH_REVIEW_DIRNAME
+
+
+def wheel_feature_patch_runs_root(review_base: Path) -> Path:
+    return review_base / WHEEL_FEATURE_PATCH_RUNS_DIRNAME
+
+
+def allocate_wheel_feature_patch_artifact_dir(
+    review_base: Path,
+    *,
+    run_id: str | None = None,
+) -> tuple[Path, str]:
+    """Create a new run directory; prior runs under review_base/runs/ are left intact."""
+    runs_root = wheel_feature_patch_runs_root(review_base)
+    runs_root.mkdir(parents=True, exist_ok=True)
+    if run_id is None:
+        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
+        run_id = f"{stamp}-{secrets.token_hex(3)}"
+    review_dir = runs_root / run_id
+    review_dir.mkdir(parents=True, exist_ok=False)
+    return review_dir, run_id
+
+
+def attach_wheel_feature_artifact_metadata(
+    report: dict[str, Any],
+    *,
+    review_dir: Path,
+    artifact_run_id: str | None = None,
+    review_base: Path | None = None,
+) -> dict[str, Any]:
+    report["review_dir"] = str(review_dir.resolve())
+    if artifact_run_id is not None:
+        report["artifact_run_id"] = artifact_run_id
+    if review_base is not None:
+        report["review_base"] = str(review_base.resolve())
+    return report
 
 
 def wheel_feature_diagnostics_path(review_dir: Path) -> Path:
