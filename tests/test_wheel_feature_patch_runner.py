@@ -5,11 +5,13 @@ from pathlib import Path
 
 import pytest
 
-from blender_agent.coordination.wheel_blender import (
+from blender_agent.development.wheel_feature_patch import (
     WHEEL_FEATURE_PATCH_ALLOWED_PATHS,
     bounded_wheel_feature_patch_estimate,
     create_wheel_feature_patch_provider,
+    patch_text_sha256,
     prepare_wheel_feature_patch,
+    read_repo_revision,
     wheel_feature_patch_source_files,
 )
 from blender_agent.development.implementation_context import build_bounded_implementation_context
@@ -33,7 +35,8 @@ def test_wheel_feature_source_is_only_wheel_blender():
     assert wheel_feature_patch_source_files() == WHEEL_FEATURE_PATCH_ALLOWED_PATHS
 
 
-def test_bounded_estimate_simulated_includes_fingerprints():
+def test_bounded_estimate_simulated_includes_fingerprints_and_revision():
+    revision = read_repo_revision(REPO_ROOT)
     estimate = bounded_wheel_feature_patch_estimate(
         REPO_ROOT,
         project_root=REPO_ROOT,
@@ -42,6 +45,8 @@ def test_bounded_estimate_simulated_includes_fingerprints():
     assert estimate["billing_mode"] == "simulated"
     assert estimate["actual_spending"] is False
     assert estimate["max_model_requests"] == 1
+    assert estimate["branch"] == revision["branch"]
+    assert estimate["head"] == revision["head"]
     assert len(estimate["source_fingerprints"]) == 1
     assert estimate["source_fingerprints"][0]["path"] == WHEEL_FEATURE_PATCH_ALLOWED_PATHS[0]
 
@@ -68,11 +73,17 @@ def test_prepare_estimate_only_writes_review_artifacts(tmp_path):
     )
     assert result["status"] == "estimate_only"
     assert result["actual_spending"] is False
+    assert result["branch"] == read_repo_revision(REPO_ROOT)["branch"]
+    assert result["head"] == read_repo_revision(REPO_ROOT)["head"]
     assert (review_dir / "source_fingerprints.json").is_file()
     assert (review_dir / "preparation.json").is_file()
     assert not (review_dir / "generated.patch").exists()
     fingerprints = json.loads((review_dir / "source_fingerprints.json").read_text(encoding="utf-8"))
+    assert fingerprints["branch"] == result["branch"]
+    assert fingerprints["head"] == result["head"]
     assert fingerprints["files"][0]["path"] == WHEEL_FEATURE_PATCH_ALLOWED_PATHS[0]
+    preparation = json.loads((review_dir / "preparation.json").read_text(encoding="utf-8"))
+    assert preparation["patch_sha256"] is None
 
 
 def test_prepare_generated_patch_with_mock_gateway(tmp_path):
@@ -101,10 +112,15 @@ def test_prepare_generated_patch_with_mock_gateway(tmp_path):
         ),
     )
     assert result["status"] == "patch_prepared"
-    assert result["actual_spending"] is True
+    assert result["billing_mode"] == "simulated"
+    assert result["actual_spending"] is False
+    assert result["patch_billing"]["actual_spending"] is False
     assert approvals
     assert (review_dir / "generated.patch").read_text(encoding="utf-8") == patch_text
+    assert result["patch_sha256"] == patch_text_sha256(patch_text)
     assert result["patch_paths"] == [WHEEL_FEATURE_PATCH_ALLOWED_PATHS[0]]
+    preparation = json.loads((review_dir / "preparation.json").read_text(encoding="utf-8"))
+    assert preparation["patch_sha256"] == result["patch_sha256"]
 
 
 def test_prepare_declined_approval_skips_writing_patch(tmp_path):

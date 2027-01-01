@@ -1,0 +1,288 @@
+"""Experiment 20B: patch preparation for full wheel assembly capture (review only)."""
+from __future__ import annotations
+
+import hashlib
+import subprocess
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from blender_agent.agents.supervised import quote_paid_request_from_snapshot
+from blender_agent.blender.orchestration import write_json
+from blender_agent.development.implementation_context import (
+    BoundedImplementationContext,
+    build_bounded_implementation_context,
+)
+from blender_agent.development.patch_provider import (
+    ModelPatchProvider,
+    build_patch_prompt,
+)
+from blender_agent.development.specifications import DevelopmentError
+
+WHEEL_FEATURE_PATCH_REVIEW_DIRNAME = "feature_patch_review"
+WHEEL_FEATURE_PATCH_ALLOWED_PATHS = ("src/blender_agent/coordination/wheel_blender.py",)
+WHEEL_FEATURE_PATCH_MAX_LOC_DELTA = 200
+WHEEL_FEATURE_PATCH_MAX_CONTEXT_BYTES = 256_000
+WHEEL_FEATURE_PATCH_MAX_MODEL_REQUESTS = 1
+WHEEL_FEATURE_PATCH_TASK_INSTRUCTION = (
+    "Implement experiment 20B full wheel assembly preview capture in this file only. "
+    "After existing per-mesh captures and the tyre-and-rim assembly preview, add a "
+    "captures/full_assembly/ targeted look that includes all five wheel meshes "
+    "(tyre, rim, hub, brake_disc_left, brake_disc_right) and expose "
+    "captures.full_assembly in the coordination report without removing captures.assembly."
+)
+
+
+def wheel_feature_patch_source_files() -> tuple[str, ...]:
+    return WHEEL_FEATURE_PATCH_ALLOWED_PATHS
+
+
+def build_wheel_feature_patch_context(repo_root: Path) -> BoundedImplementationContext:
+    return build_bounded_implementation_context(
+        repo_root,
+        instruction=WHEEL_FEATURE_PATCH_TASK_INSTRUCTION,
+        source_files=list(wheel_feature_patch_source_files()),
+        max_total_bytes=WHEEL_FEATURE_PATCH_MAX_CONTEXT_BYTES,
+    )
+
+
+def context_source_fingerprints(context: BoundedImplementationContext) -> list[dict[str, str]]:
+    return [{"path": entry.path, "fingerprint": entry.fingerprint} for entry in context.source_files]
+
+
+def read_repo_revision(repo_root: Path) -> dict[str, str]:
+    branch = subprocess.check_output(
+        ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+        cwd=repo_root,
+        text=True,
+    ).strip()
+    head = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"],
+        cwd=repo_root,
+        text=True,
+    ).strip()
+    return {"branch": branch, "head": head}
+
+
+def patch_text_sha256(patch_text: str) -> str:
+    return hashlib.sha256(patch_text.encode("utf-8")).hexdigest()
+
+
+def bounded_wheel_feature_patch_estimate(
+    repo_root: Path,
+    *,
+    project_root: Path,
+    live: bool = False,
+    config_loader: Callable[[], dict[str, str]] | None = None,
+    max_output_tokens: int | None = None,
+) -> dict[str, Any]:
+    """Upper-bound cost for one patch-generation request; no API call."""
+    from blender_agent.development.live_implement_harness import (
+        bounded_live_implement_patch_estimate,
+        offline_simulated_patch_estimate,
+    )
+    from blender_agent.development.patch_provider import _DEFAULT_MAX_OUTPUT_TOKENS
+
+    output_tokens = (
+        max_output_tokens if max_output_tokens is not None else _DEFAULT_MAX_OUTPUT_TOKENS
+    )
+    context = build_wheel_feature_patch_context(repo_root)
+    fingerprints = context_source_fingerprints(context)
+    revision = read_repo_revision(repo_root)
+    if live:
+        estimate = bounded_live_implement_patch_estimate(
+            repo_root,
+            project_root=project_root,
+            source_files=wheel_feature_patch_source_files(),
+            task_instruction=WHEEL_FEATURE_PATCH_TASK_INSTRUCTION,
+            max_context_bytes=WHEEL_FEATURE_PATCH_MAX_CONTEXT_BYTES,
+            config_loader=config_loader,
+            max_output_tokens=output_tokens,
+        )
+    else:
+        prompt = build_patch_prompt(context)
+        baseline = offline_simulated_patch_estimate(max_output_tokens=output_tokens)
+        quote = quote_paid_request_from_snapshot(
+            prompt,
+            {
+                "model": baseline["gateway_model"],
+                "input_rate": "2",
+                "output_rate": "10",
+                "available_usd": "1",
+            },
+            max_output_tokens=output_tokens,
+        )
+        estimate = {
+            **baseline,
+            **quote,
+            "estimated_maximum_cost_usd": quote["estimated_cost_usd"],
+        }
+    estimate["feature"] = "wheel_full_assembly_capture"
+    estimate["max_model_requests"] = WHEEL_FEATURE_PATCH_MAX_MODEL_REQUESTS
+    estimate["source_fingerprints"] = fingerprints
+    estimate["branch"] = revision["branch"]
+    estimate["head"] = revision["head"]
+    return estimate
+
+
+def create_wheel_feature_patch_provider(
+    project_root: Path,
+    approve: Callable[[str], bool],
+    *,
+    live: bool = False,
+    config_loader: Callable[[], dict[str, str]] | None = None,
+    simulated_ledger_path: Path | None = None,
+    simulated_patch_text: str | None = None,
+    diagnostics_path: Path | None = None,
+) -> ModelPatchProvider:
+    """Build a patch provider for estimate-approved generation (live or mocked)."""
+    if live:
+        from blender_agent.development.live_implement_harness import create_live_model_patch_provider
+
+        provider, _ledger = create_live_model_patch_provider(
+            project_root=project_root,
+            approve=approve,
+            config_loader=config_loader,
+            diagnostics_path=diagnostics_path,
+        )
+        return provider
+    if simulated_ledger_path is None or simulated_patch_text is None:
+        raise DevelopmentError("simulated_patch_provider_requires_fixture")
+    from blender_agent.development.offline_model_harness import create_disposable_model_patch_provider
+
+    provider, _ledger = create_disposable_model_patch_provider(
+        simulated_ledger_path,
+        patch_text=simulated_patch_text,
+        approve=approve,
+        diagnostics_path=diagnostics_path,
+    )
+    return provider
+
+
+def write_wheel_feature_patch_review(
+    review_dir: Path,
+    *,
+    context: BoundedImplementationContext,
+    estimate: dict[str, Any],
+    revision: dict[str, str],
+    patch_text: str | None = None,
+    patch_billing: dict[str, Any] | None = None,
+) -> dict[str, Path]:
+    """Persist fingerprints (and optional diff) for human review before apply."""
+    review_dir.mkdir(parents=True, exist_ok=True)
+    fingerprints_path = review_dir / "source_fingerprints.json"
+    write_json(
+        fingerprints_path,
+        {
+            "branch": revision["branch"],
+            "head": revision["head"],
+            "files": context_source_fingerprints(context),
+        },
+    )
+    paths: dict[str, Path] = {"source_fingerprints": fingerprints_path}
+    patch_hash: str | None = None
+    if patch_text is not None:
+        patch_hash = patch_text_sha256(patch_text)
+        patch_path = review_dir / "generated.patch"
+        patch_path.write_text(patch_text, encoding="utf-8")
+        paths["generated_patch"] = patch_path
+    preparation_path = review_dir / "preparation.json"
+    write_json(
+        preparation_path,
+        {
+            "feature": "wheel_full_assembly_capture",
+            "branch": revision["branch"],
+            "head": revision["head"],
+            "instruction": context.instruction,
+            "allowed_paths": list(WHEEL_FEATURE_PATCH_ALLOWED_PATHS),
+            "source_fingerprints": context_source_fingerprints(context),
+            "patch_sha256": patch_hash,
+            "estimate": estimate,
+            "patch_billing": patch_billing,
+        },
+    )
+    paths["preparation"] = preparation_path
+    return paths
+
+
+async def prepare_wheel_feature_patch(
+    review_dir: Path,
+    *,
+    repo_root: Path,
+    project_root: Path,
+    approve: Callable[[str], bool],
+    live: bool = False,
+    estimate_only: bool = False,
+    provider: ModelPatchProvider | None = None,
+    config_loader: Callable[[], dict[str, str]] | None = None,
+) -> dict[str, Any]:
+    """Estimate or generate a feature patch for review; never applies or executes it."""
+    context = build_wheel_feature_patch_context(repo_root)
+    revision = read_repo_revision(repo_root)
+    estimate = bounded_wheel_feature_patch_estimate(
+        repo_root,
+        project_root=project_root,
+        live=live,
+        config_loader=config_loader,
+    )
+    if estimate_only:
+        paths = write_wheel_feature_patch_review(
+            review_dir,
+            context=context,
+            estimate=estimate,
+            revision=revision,
+        )
+        return {
+            "status": "estimate_only",
+            "branch": revision["branch"],
+            "head": revision["head"],
+            "billing_mode": estimate["billing_mode"],
+            "actual_spending": False,
+            "estimate": estimate,
+            "review_paths": {key: str(path) for key, path in paths.items()},
+        }
+    if provider is None:
+        provider = create_wheel_feature_patch_provider(
+            project_root,
+            approve,
+            live=live,
+            config_loader=config_loader,
+        )
+    patch_text, inspection = await provider.generate_patch(
+        context,
+        repo_root=repo_root,
+        allowed_paths=list(WHEEL_FEATURE_PATCH_ALLOWED_PATHS),
+        max_loc_delta=WHEEL_FEATURE_PATCH_MAX_LOC_DELTA,
+    )
+    usage = provider.patch_usage()
+    if live:
+        from blender_agent.development.live_implement_harness import live_patch_billing_summary
+
+        patch_billing = live_patch_billing_summary(usage)
+        actual_spending = True
+    else:
+        from blender_agent.development.offline_model_harness import simulated_patch_billing_summary
+
+        patch_billing = simulated_patch_billing_summary(usage)
+        actual_spending = False
+    patch_hash = patch_text_sha256(patch_text)
+    paths = write_wheel_feature_patch_review(
+        review_dir,
+        context=context,
+        estimate=estimate,
+        revision=revision,
+        patch_text=patch_text,
+        patch_billing=patch_billing,
+    )
+    return {
+        "status": "patch_prepared",
+        "branch": revision["branch"],
+        "head": revision["head"],
+        "patch_sha256": patch_hash,
+        "billing_mode": patch_billing["billing_mode"],
+        "actual_spending": actual_spending,
+        "estimate": estimate,
+        "patch_billing": patch_billing,
+        "patch_paths": list(inspection.files),
+        "review_paths": {key: str(path) for key, path in paths.items()},
+    }

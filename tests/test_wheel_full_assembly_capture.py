@@ -10,10 +10,15 @@ from blender_agent.coordination import wheel_agents, wheel_blender
 from blender_agent.coordination.wheel_blender import (
     MESH_CAPTURE_KEYS,
     capture_wheel_blender_evidence,
-    expected_full_assembly_mesh_targets,
     mesh_capture_targets,
     run_coordinated_wheel_assembly,
 )
+
+
+def expected_full_assembly_mesh_targets(state) -> list[str]:
+    """Spec helper: ordered five mesh Blender names (independent of production API)."""
+    by_key = dict(mesh_capture_targets(state))
+    return [by_key[key] for key in MESH_CAPTURE_KEYS]
 def png_header():
     return b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\nIDATx\x9cc\x00\x01\x00\x00\x05\x00\x01\r\n-\xdb\x00\x00\x00\x00IEND\xaeB`\x82"
 
