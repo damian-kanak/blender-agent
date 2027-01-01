@@ -26,6 +26,7 @@ from blender_agent.development.checkpoints import worktree_checkpoint_provider
 from blender_agent.development.orchestrator_client import fetch_development_status
 from blender_agent.development.recovery import validate_development_resume
 from blender_agent.development.workflow import MANDATORY_STAGE_IDS
+from blender_agent.development.live_implement_harness import live_patch_billing_summary
 from blender_agent.development.offline_model_harness import simulated_patch_billing_summary
 from blender_agent.development.patch_provider import ModelPatchProvider
 from blender_agent.development.providers import (
@@ -105,19 +106,39 @@ def coordination_tasks_for_implement_mode(
 
 
 def extract_simulated_patch_billing(report: CoordinationRunReport) -> dict[str, Any] | None:
+    return extract_patch_billing(report, patch_provider_mode="simulated_model_gateway")
+
+
+def extract_patch_billing(
+    report: CoordinationRunReport,
+    *,
+    patch_provider_mode: str,
+) -> dict[str, Any] | None:
     outcome = report.outcomes.get(IMPLEMENTER_TASK_ID)
     if outcome is None or outcome.result is None:
         return None
     usage = (outcome.result.outputs or {}).get("patch_generation")
     if not usage:
         return None
+    if patch_provider_mode == "live_model_gateway":
+        return live_patch_billing_summary(usage)
     return simulated_patch_billing_summary(usage)
 
 
-def intelligent_implement_workflow_execution_metadata(*, simulated_github_pr: bool = True) -> dict[str, Any]:
-    meta = full_workflow_execution_metadata(simulated_github_pr=simulated_github_pr)
+def intelligent_implement_workflow_execution_metadata(
+    *,
+    simulated_github_pr: bool = True,
+    patch_provider_mode: str = "simulated_model_gateway",
+    workflow_succeeded: bool = False,
+) -> dict[str, Any]:
+    meta = full_workflow_execution_metadata(
+        simulated_github_pr=simulated_github_pr,
+        workflow_succeeded=workflow_succeeded,
+    )
     meta["implement_mode"] = "model_patch_provider"
-    meta["patch_provider_mode"] = "simulated_model_gateway"
+    meta["patch_provider_mode"] = patch_provider_mode
+    meta["model_usage_mode"] = "live" if patch_provider_mode == "live_model_gateway" else "simulated"
+    meta["github_metadata_mode"] = "simulated" if simulated_github_pr else "live"
     return meta
 
 
@@ -176,12 +197,16 @@ def acceptance_workflow_execution_metadata() -> dict[str, Any]:
     }
 
 
-def full_workflow_execution_metadata(*, simulated_github_pr: bool = True) -> dict[str, Any]:
+def full_workflow_execution_metadata(
+    *,
+    simulated_github_pr: bool = True,
+    workflow_succeeded: bool = False,
+) -> dict[str, Any]:
     label = "simulated_github_pr_metadata" if simulated_github_pr else "live_github_pr_metadata"
     return {
         "workflow_mode": "full",
         "stages": list(FULL_COORDINATION_TASK_IDS),
-        "acceptance_claimed": True,
+        "acceptance_claimed": workflow_succeeded,
         "simulated_evidence": simulated_github_pr,
         "evidence_label": label,
         "note": "Full eight-agent coordination through PR handoff; human merge only.",
@@ -309,7 +334,10 @@ def verify_full_coordination_continuity(
         "pr_url": handoff.outputs.get("pr_url"),
         "handoff_blockers": handoff.outputs.get("blockers") or [],
         "handoff_complete": True,
-        **full_workflow_execution_metadata(simulated_github_pr=simulated_github_pr),
+        **full_workflow_execution_metadata(
+            simulated_github_pr=simulated_github_pr,
+            workflow_succeeded=True,
+        ),
     }
 
 

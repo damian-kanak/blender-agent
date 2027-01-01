@@ -77,3 +77,23 @@ def test_model_e2e_rejected_patch_blocks_dependent_stages(model_e2e_workspace: P
 
     assert (model_e2e_workspace / "src" / "app.py").read_text(encoding="utf-8") == "print('hello')\n"
     assert document["acceptance"] is None
+    assert document["workflow"]["acceptance_claimed"] is False
+    assert document["workflow"]["github_metadata_mode"] == "simulated"
+    assert document["workflow"]["model_usage_mode"] == "simulated"
+
+
+def test_model_e2e_estimate_only_offline(model_e2e_workspace: Path):
+    from examples.offline_intelligent_implementer_e2e_demo import build_cost_estimate
+
+    estimate = build_cost_estimate(model_e2e_workspace, live=False)
+    assert estimate["max_model_requests"] == 1
+    assert estimate["actual_spending"] is False
+
+
+def test_demo_estimate_only_json_without_workflow(tmp_path: Path):
+    from examples.offline_intelligent_implementer_e2e_demo import run_demo
+
+    with isolated_demo_environment(gh_bin_dir=tmp_path / "bin"):
+        document = run_demo(workspace=tmp_path, estimate_only=True, live=False)
+    assert document["status"] == "estimate_only"
+    assert document["cost_estimate"]["billing_mode"] == "simulated"

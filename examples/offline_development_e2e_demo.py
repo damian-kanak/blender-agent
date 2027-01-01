@@ -136,7 +136,12 @@ def app_patch() -> str:
     )
 
 
-def create_disposable_coordination_repo(parent: Path, *, branch: str = DEMO_BRANCH) -> Path:
+def create_disposable_coordination_repo(
+    parent: Path,
+    *,
+    branch: str = DEMO_BRANCH,
+    app_source: str | None = None,
+) -> Path:
     """Create a miniature experiment repo with bare origin and orchestrator ``tools/`` symlink.
 
     Call inside :func:`isolated_demo_environment` so Git identity and optional ``gh`` stub apply.
@@ -159,7 +164,7 @@ def create_disposable_coordination_repo(parent: Path, *, branch: str = DEMO_BRAN
     )
     src = root / "src"
     src.mkdir()
-    (src / "app.py").write_text("print('hello')\n", encoding="utf-8")
+    (src / "app.py").write_text(app_source or "print('hello')\n", encoding="utf-8")
     git(root, "add", ".")
     git(root, "commit", "-m", "base")
     git(root, "push", "-u", "origin", "main")
@@ -262,7 +267,10 @@ def build_json_report(
             "finish_status": continuity.get("finish_status"),
             "handoff_blockers": continuity.get("handoff_blockers"),
         },
-        "workflow": full_workflow_execution_metadata(simulated_github_pr=True),
+        "workflow": full_workflow_execution_metadata(
+            simulated_github_pr=True,
+            workflow_succeeded=report.status == "success",
+        ),
     }
     if recovery_demo is not None:
         payload["recovery_demo"] = recovery_demo
