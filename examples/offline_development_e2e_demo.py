@@ -136,7 +136,7 @@ def app_patch() -> str:
     )
 
 
-def create_disposable_coordination_repo(parent: Path) -> Path:
+def create_disposable_coordination_repo(parent: Path, *, branch: str = DEMO_BRANCH) -> Path:
     """Create a miniature experiment repo with bare origin and orchestrator ``tools/`` symlink.
 
     Call inside :func:`isolated_demo_environment` so Git identity and optional ``gh`` stub apply.
@@ -163,8 +163,8 @@ def create_disposable_coordination_repo(parent: Path) -> Path:
     git(root, "add", ".")
     git(root, "commit", "-m", "base")
     git(root, "push", "-u", "origin", "main")
-    git(root, "switch", "-c", DEMO_BRANCH)
-    checklist = root / f"docs/acceptance/{DEMO_BRANCH}.json"
+    git(root, "switch", "-c", branch)
+    checklist = root / f"docs/acceptance/{branch}.json"
     checklist.parent.mkdir(parents=True)
     checklist.write_text(
         json.dumps({"modelling_experiment": False, "criteria": ["partial workflow ok"]}) + "\n",

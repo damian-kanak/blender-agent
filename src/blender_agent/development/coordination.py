@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable
 
@@ -25,7 +26,13 @@ from blender_agent.development.checkpoints import worktree_checkpoint_provider
 from blender_agent.development.orchestrator_client import fetch_development_status
 from blender_agent.development.recovery import validate_development_resume
 from blender_agent.development.workflow import MANDATORY_STAGE_IDS
-from blender_agent.development.providers import workflow_task_from_plan, standard_development_workflow_plan
+from blender_agent.development.offline_model_harness import simulated_patch_billing_summary
+from blender_agent.development.patch_provider import ModelPatchProvider
+from blender_agent.development.providers import (
+    IMPLEMENTER_TASK_ID,
+    standard_development_workflow_plan,
+    workflow_task_from_plan,
+)
 from blender_agent.development.specifications import DevelopmentError
 from blender_agent.planning.task_graph import TaskSpec
 
@@ -60,6 +67,60 @@ def full_coordination_tasks(branch: str) -> list[TaskSpec]:
     return [workflow_task_from_plan(plan, task_id) for task_id in FULL_COORDINATION_TASK_IDS]
 
 
+def with_model_implement_specification(
+    tasks: list[TaskSpec],
+    *,
+    source_files: tuple[str, ...],
+    max_context_bytes: int = 100_000,
+) -> list[TaskSpec]:
+    """Add bounded ``source_files`` to the implement stage while keeping predefined tasks unchanged."""
+    updated: list[TaskSpec] = []
+    for task in tasks:
+        if task.task_id != IMPLEMENTER_TASK_ID:
+            updated.append(task)
+            continue
+        spec = dict(task.specification)
+        spec["source_files"] = list(source_files)
+        spec["max_context_bytes"] = max_context_bytes
+        updated.append(replace(task, specification=spec))
+    return updated
+
+
+def coordination_tasks_for_implement_mode(
+    tasks: list[TaskSpec],
+    *,
+    model_patch_provider: ModelPatchProvider | None,
+    model_implement_source_files: tuple[str, ...] | None,
+    max_context_bytes: int = 100_000,
+) -> list[TaskSpec]:
+    if model_patch_provider is None:
+        return tasks
+    if not model_implement_source_files:
+        raise DevelopmentError("model_implement_source_files_required")
+    return with_model_implement_specification(
+        tasks,
+        source_files=model_implement_source_files,
+        max_context_bytes=max_context_bytes,
+    )
+
+
+def extract_simulated_patch_billing(report: CoordinationRunReport) -> dict[str, Any] | None:
+    outcome = report.outcomes.get(IMPLEMENTER_TASK_ID)
+    if outcome is None or outcome.result is None:
+        return None
+    usage = (outcome.result.outputs or {}).get("patch_generation")
+    if not usage:
+        return None
+    return simulated_patch_billing_summary(usage)
+
+
+def intelligent_implement_workflow_execution_metadata(*, simulated_github_pr: bool = True) -> dict[str, Any]:
+    meta = full_workflow_execution_metadata(simulated_github_pr=simulated_github_pr)
+    meta["implement_mode"] = "model_patch_provider"
+    meta["patch_provider_mode"] = "simulated_model_gateway"
+    return meta
+
+
 StatusProvider = Callable[..., dict[str, Any]]
 
 
@@ -67,6 +128,7 @@ def build_development_agents(
     repo_root: Path,
     *,
     patch_provider: Callable[..., str],
+    model_patch_provider: ModelPatchProvider | None = None,
     test_provider: Callable[[Path], dict[str, Any]] | None = None,
     observation_provider: Callable[..., Any] | None = None,
     status_provider: StatusProvider | None = None,
@@ -83,7 +145,11 @@ def build_development_agents(
     return [
         BranchSetupAgent(repo_root),
         ScopePlannerAgent(repo_root=repo_root),
-        ImplementerAgent(repo_root, patch_provider=patch_provider),
+        ImplementerAgent(
+            repo_root,
+            patch_provider=patch_provider,
+            model_patch_provider=model_patch_provider,
+        ),
         CommitAgent(repo_root),
         RunTestsAgent(repo_root, test_provider=test_provider, status_provider=status_provider),
         RecordAcceptanceAgent(repo_root, observation_provider=observation_provider),
@@ -260,15 +326,23 @@ async def run_partial_development_coordination(
     repo_root: Path,
     branch: str,
     patch_provider: Callable[..., str],
+    model_patch_provider: ModelPatchProvider | None = None,
+    model_implement_source_files: tuple[str, ...] | None = None,
     test_provider: Callable[[Path], dict[str, Any]] | None = None,
 ) -> CoordinationRunReport:
     """Run branch → scope → implement → commit → tests through the 19B coordinator."""
+    tasks = coordination_tasks_for_implement_mode(
+        partial_coordination_tasks(branch),
+        model_patch_provider=model_patch_provider,
+        model_implement_source_files=model_implement_source_files,
+    )
     return await run_coordinated_tasks(
         run_id=run_id,
-        tasks=partial_coordination_tasks(branch),
+        tasks=tasks,
         agents=build_development_agents(
             repo_root,
             patch_provider=patch_provider,
+            model_patch_provider=model_patch_provider,
             test_provider=test_provider,
         ),
         checkpoint_dir=None,
@@ -282,17 +356,25 @@ async def run_acceptance_development_coordination(
     repo_root: Path,
     branch: str,
     patch_provider: Callable[..., str],
+    model_patch_provider: ModelPatchProvider | None = None,
+    model_implement_source_files: tuple[str, ...] | None = None,
     test_provider: Callable[[Path], dict[str, Any]] | None = None,
     observation_provider: Callable[..., Any] | None = None,
 ) -> CoordinationRunReport:
     """Run coordinated workflow through record_acceptance (C5.4)."""
     observation_provider = observation_provider or independent_checklist_observation_provider(repo_root)
+    tasks = coordination_tasks_for_implement_mode(
+        acceptance_coordination_tasks(branch),
+        model_patch_provider=model_patch_provider,
+        model_implement_source_files=model_implement_source_files,
+    )
     return await run_coordinated_tasks(
         run_id=run_id,
-        tasks=acceptance_coordination_tasks(branch),
+        tasks=tasks,
         agents=build_development_agents(
             repo_root,
             patch_provider=patch_provider,
+            model_patch_provider=model_patch_provider,
             test_provider=test_provider,
             observation_provider=observation_provider,
         ),
@@ -307,6 +389,8 @@ async def run_full_development_coordination(
     repo_root: Path,
     branch: str,
     patch_provider: Callable[..., str],
+    model_patch_provider: ModelPatchProvider | None = None,
+    model_implement_source_files: tuple[str, ...] | None = None,
     test_provider: Callable[[Path], dict[str, Any]] | None = None,
     observation_provider: Callable[..., Any] | None = None,
     status_provider: StatusProvider | None = None,
@@ -316,7 +400,11 @@ async def run_full_development_coordination(
 ) -> CoordinationRunReport:
     """Run the complete eight-agent development workflow under the coordinator (C5.7)."""
     observation_provider = observation_provider or independent_checklist_observation_provider(repo_root)
-    tasks = full_coordination_tasks(branch)
+    tasks = coordination_tasks_for_implement_mode(
+        full_coordination_tasks(branch),
+        model_patch_provider=model_patch_provider,
+        model_implement_source_files=model_implement_source_files,
+    )
     if resume:
         if checkpoint_dir is None:
             raise CheckpointRecoveryError("checkpoint_missing")
@@ -335,6 +423,7 @@ async def run_full_development_coordination(
         agents=build_development_agents(
             repo_root,
             patch_provider=patch_provider,
+            model_patch_provider=model_patch_provider,
             test_provider=test_provider,
             observation_provider=observation_provider,
             status_provider=status_provider,
