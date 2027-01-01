@@ -181,6 +181,22 @@ def _logical_repo_relative(root, path):
     return path.relative_to(root.resolve()).as_posix()
 
 
+def _validate_run_directory(root, entry):
+    try:
+        logical = entry.resolve()
+    except OSError:
+        return "run_directory_unresolvable"
+    if not _within_repo(root, logical):
+        return "run_directory_outside_repo"
+    if entry.is_symlink():
+        if not logical.is_dir():
+            return "run_directory_symlink_not_directory"
+        return "run_directory_symlink"
+    if not logical.is_dir():
+        return "run_directory_not_directory"
+    return None
+
+
 def _cost_summary(preparation):
     billing = preparation.get("patch_billing")
     if isinstance(billing, dict) and billing:
@@ -222,6 +238,9 @@ def _artifact_inventory(root, run_dir):
             if not _within_repo(root, resolved):
                 issues.append(f"{key}:symlink_outside_repo")
                 continue
+            if resolved.is_dir():
+                issues.append(f"{key}:symlink_directory")
+                continue
             if not resolved.is_file():
                 issues.append(f"{key}:symlink_not_file")
                 continue
@@ -232,8 +251,14 @@ def _artifact_inventory(root, run_dir):
             else:
                 issues.append(f"{key}:symlink")
             continue
+        if candidate.is_dir():
+            issues.append(f"{key}:artifact_directory")
+            continue
         if not candidate.is_file():
             issues.append(f"{key}:not_a_file")
+            continue
+        if not _within_repo(root, candidate.resolve()):
+            issues.append(f"{key}:outside_repo")
             continue
         try:
             paths[key] = _logical_repo_relative(root, candidate)
@@ -252,6 +277,10 @@ def _load_preparation(root, path):
             return None, "preparation_symlink_unresolvable"
         if not _within_repo(root, path):
             return None, "preparation_symlink_outside_repo"
+        if path.is_dir():
+            return None, "preparation_symlink_directory"
+    elif not _within_repo(root, path.resolve()):
+        return None, "preparation_outside_repo"
     if not path.is_file():
         return None, "preparation_missing"
     try:
@@ -298,6 +327,14 @@ def _attach_artifact_metadata(record, paths, issues):
 
 
 def _patch_generation_run_record(root, run_id, run_dir):
+    rejection = _validate_run_directory(root, run_dir)
+    if rejection:
+        return {
+            "run": run_id,
+            "record_status": "malformed",
+            "detail": rejection,
+            "artifacts": {},
+        }
     paths, artifact_issues = _artifact_inventory(root, run_dir)
     preparation_path = run_dir / "preparation.json"
     if not preparation_path.exists():
@@ -358,7 +395,14 @@ def patch_generation_runs(root):
             })
             entries = []
         for entry in entries:
-            if not entry.is_dir():
+            rejection = _validate_run_directory(root, entry)
+            if rejection:
+                runs.append({
+                    "run": entry.name,
+                    "record_status": "malformed",
+                    "detail": rejection,
+                    "artifacts": {},
+                })
                 continue
             try:
                 runs.append(_patch_generation_run_record(root, entry.name, entry))
@@ -371,15 +415,24 @@ def patch_generation_runs(root):
                 })
     legacy_preparation = review_base / "preparation.json"
     if legacy_preparation.exists():
-        try:
-            runs.append(_patch_generation_run_record(root, "_review_root", review_base))
-        except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError):
+        rejection = _validate_run_directory(root, review_base)
+        if rejection:
             runs.append({
                 "run": "_review_root",
                 "record_status": "malformed",
-                "detail": "run_inspection_failed",
+                "detail": rejection,
                 "artifacts": {},
             })
+        else:
+            try:
+                runs.append(_patch_generation_run_record(root, "_review_root", review_base))
+            except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError):
+                runs.append({
+                    "run": "_review_root",
+                    "record_status": "malformed",
+                    "detail": "run_inspection_failed",
+                    "artifacts": {},
+                })
     return runs
 
 

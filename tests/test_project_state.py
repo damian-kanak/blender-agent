@@ -298,6 +298,24 @@ def test_patch_generation_symlinked_preparation_outside_repo(repo, tmp_path):
     assert row["detail"] == "preparation_symlink_outside_repo"
 
 
+def test_patch_generation_rejects_external_run_directory_symlink(repo, tmp_path):
+    external = tmp_path / "external_run"
+    external.mkdir()
+    (external / "preparation.json").write_text(
+        json.dumps({"status": "patch_prepared", "label": "external-secret-marker"}),
+    )
+    runs = repo / "output/feature_patch_review/runs"
+    runs.mkdir(parents=True)
+    (runs / "external-link").symlink_to(external)
+    report = json.loads(run(repo))
+    assert report["commit"] == git(repo, "rev-parse", "HEAD")
+    row, = [r for r in report["patch_generation_runs"] if r["run"] == "external-link"]
+    assert row["record_status"] == "malformed"
+    assert row["detail"] in {"run_directory_outside_repo", "run_directory_symlink_outside_repo"}
+    assert row["artifacts"] == {}
+    assert "external-secret-marker" not in json.dumps(report)
+
+
 def test_replaced_checkout_is_not_mistaken_for_clean_worktree(repo, tmp_path):
     linked = tmp_path / "replaced"
     git(repo, "worktree", "add", "--detach", str(linked))
