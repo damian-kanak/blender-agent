@@ -16,7 +16,13 @@ KIND_COMPONENTS = {
 SPEC_SCHEMAS = {
     "branch": frozenset({"branch_name", "checklist_path"}),
     "scope": frozenset({"plan_id", "max_tasks"}),
-    "code": frozenset({"allowed_paths", "max_loc_delta", "source_files", "max_context_bytes"}),
+    "code": frozenset({
+        "allowed_paths",
+        "max_loc_delta",
+        "source_files",
+        "max_context_bytes",
+        "validate_print_literal",
+    }),
     "git": frozenset({"expected_head", "expected_files", "commit_message", "implementer_task_id"}),
     "tests": frozenset({"orchestrator_command"}),
     "acceptance": frozenset({"checklist_path", "evidence_path"}),

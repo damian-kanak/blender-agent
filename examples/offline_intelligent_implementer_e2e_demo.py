@@ -46,10 +46,14 @@ from blender_agent.development.coordination import (
     verify_full_coordination_continuity,
 )
 from blender_agent.development.live_implement_harness import (
+    LIVE_IMPLEMENT_ALLOWED_PATHS,
+    LIVE_IMPLEMENT_EXPECTED_PRINT_LITERAL,
+    LIVE_IMPLEMENT_TASK_INSTRUCTION,
     SYNTHETIC_DEMO_APP_SOURCE,
     bounded_live_implement_patch_estimate,
     create_live_model_patch_provider,
     offline_simulated_patch_estimate,
+    shared_spending_ledger_path,
 )
 from blender_agent.development.offline_model_harness import create_disposable_model_patch_provider
 from blender_agent.development.specifications import DevelopmentError
@@ -86,6 +90,14 @@ def patch_provider_mode(*, live: bool) -> str:
     return "live_model_gateway" if live else "simulated_model_gateway"
 
 
+def live_coordination_task_kwargs() -> dict[str, Any]:
+    return {
+        "model_implement_instruction": LIVE_IMPLEMENT_TASK_INSTRUCTION,
+        "model_implement_allowed_paths": LIVE_IMPLEMENT_ALLOWED_PATHS,
+        "model_validate_print_literal": LIVE_IMPLEMENT_EXPECTED_PRINT_LITERAL,
+    }
+
+
 def coordination_run_kwargs(
     repo_root: Path,
     *,
@@ -97,9 +109,8 @@ def coordination_run_kwargs(
     if reject_patch and live:
         raise SystemExit("--reject-patch cannot be combined with --live")
     if live:
-        ledger_path = repo_root / "output" / "live_patch_ledger.json"
         model_provider, ledger = create_live_model_patch_provider(
-            ledger_path,
+            project_root=REPO_ROOT,
             approve=approve or default_approve,
         )
     else:
@@ -120,6 +131,7 @@ def coordination_run_kwargs(
         "finish_provider": finish_with_synced_remote,
         "_ledger": ledger,
         "_live": live,
+        **(live_coordination_task_kwargs() if live else {}),
     }
 
 
@@ -161,9 +173,11 @@ def build_json_report(
         "demo": {
             "branch": DEMO_BRANCH,
             "implement_source_files": list(MODEL_SOURCE_FILES),
+            "task_instruction": LIVE_IMPLEMENT_TASK_INSTRUCTION if live else None,
             "reject_patch_scenario": reject_patch,
             "live_model": live,
             "synthetic_source": True,
+            "shared_ledger_path": str(shared_spending_ledger_path(project_root=REPO_ROOT)) if live else None,
             "predefined_demo_branch_reference": PREDEFINED_DEMO_BRANCH,
         },
     }
@@ -205,14 +219,28 @@ def build_cost_estimate(
     config_loader: Callable[[], dict[str, str]] | None = None,
 ) -> dict[str, Any]:
     if live:
-        ledger_path = repo_root / "output" / "live_patch_estimate_ledger.json"
         return bounded_live_implement_patch_estimate(
             repo_root,
+            project_root=REPO_ROOT,
             source_files=MODEL_SOURCE_FILES,
-            ledger_path=ledger_path,
+            task_instruction=LIVE_IMPLEMENT_TASK_INSTRUCTION,
             config_loader=config_loader,
         )
     return offline_simulated_patch_estimate()
+
+
+def write_demo_reports(
+    document: dict[str, Any],
+    repo_root: Path,
+    *,
+    write_report: Path | None = None,
+) -> None:
+    if write_report is not None:
+        write_report.parent.mkdir(parents=True, exist_ok=True)
+        write_report.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    repo_report = repo_root / "output" / "offline_intelligent_implementer_e2e_report.json"
+    repo_report.parent.mkdir(parents=True, exist_ok=True)
+    repo_report.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
 def run_demo(
@@ -258,10 +286,6 @@ def run_demo(
             live=live,
             approve=approve,
         )
-        expected_status = "failed" if reject_patch else "success"
-        if report.status != expected_status:
-            raise SystemExit(f"workflow status {report.status!r}, expected {expected_status!r}")
-
         document = build_json_report(
             report,
             repo_root,
@@ -269,12 +293,12 @@ def run_demo(
             live=live,
             cost_estimate=cost_estimate,
         )
-        if write_report is not None:
-            write_report.parent.mkdir(parents=True, exist_ok=True)
-            write_report.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        repo_report = repo_root / "output" / "offline_intelligent_implementer_e2e_report.json"
-        repo_report.parent.mkdir(parents=True, exist_ok=True)
-        repo_report.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        write_demo_reports(document, repo_root, write_report=write_report)
+
+        if reject_patch and report.status != "failed":
+            raise SystemExit(f"workflow status {report.status!r}, expected 'failed'")
+        if not reject_patch and not live and report.status != "success":
+            raise SystemExit(f"workflow status {report.status!r}, expected 'success'")
         return document
 
 

@@ -10,7 +10,7 @@ from blender_agent.agents.supervised import quote_paid_request_from_snapshot
 from blender_agent.budget.ledger import SpendingLedger
 from blender_agent.budget.official_pricing import SOURCE, verify_configured_pricing
 from blender_agent.budget.pricing import BudgetExceeded, ModelPricing
-from blender_agent.config import load_config
+from blender_agent.config import LEDGER_PATH, load_config
 from blender_agent.development.implementation_context import build_bounded_implementation_context
 from blender_agent.development.patch_provider import (
     ModelPatchProvider,
@@ -29,8 +29,13 @@ SYNTHETIC_DEMO_APP_SOURCE = (
     "print('hello')\n"
 )
 
+LIVE_IMPLEMENT_ALLOWED_PATHS = ("src/app.py",)
+LIVE_IMPLEMENT_EXPECTED_PRINT_LITERAL = "world"
+
 LIVE_IMPLEMENT_TASK_INSTRUCTION = (
-    "Update the synthetic demo application so running src/app.py prints world on its own line."
+    "Change only src/app.py so executing that file prints the string literal "
+    f"'{LIVE_IMPLEMENT_EXPECTED_PRINT_LITERAL}' and nothing else. "
+    "The file must contain a single print() call with that string constant."
 )
 
 
@@ -47,6 +52,13 @@ class _OneShotProvider:
             raise DevelopmentError("live_implement_request_limit_exceeded")
         self._used = True
         return await self._inner.generate(prompt, max_output_tokens)
+
+
+def shared_spending_ledger_path(*, project_root: Path) -> Path:
+    """Return the persistent project ledger used for billed live implement demos."""
+    path = (project_root / LEDGER_PATH).resolve()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
 
 
 def _positive_decimal(value: object, name: str) -> Decimal:
@@ -103,12 +115,13 @@ def live_implement_pricing_snapshot(
 
 
 def create_live_model_patch_provider(
-    ledger_path: Path,
     *,
+    project_root: Path,
     approve: Callable[[str], bool],
     config_loader: Callable[[], dict[str, str]] | None = None,
     max_output_tokens: int = _DEFAULT_MAX_OUTPUT_TOKENS,
 ) -> tuple[ModelPatchProvider, SpendingLedger]:
+    ledger_path = shared_spending_ledger_path(project_root=project_root)
     snapshot = live_implement_pricing_snapshot(ledger_path, config_loader=config_loader)
     config = (config_loader or load_config)()
     inner = OpenAIProvider(
@@ -140,14 +153,15 @@ def create_live_model_patch_provider(
 def bounded_live_implement_patch_estimate(
     repo_root: Path,
     *,
+    project_root: Path,
     source_files: tuple[str, ...],
-    ledger_path: Path,
     config_loader: Callable[[], dict[str, str]] | None = None,
     task_instruction: str = LIVE_IMPLEMENT_TASK_INSTRUCTION,
     max_context_bytes: int = 100_000,
     max_output_tokens: int = _DEFAULT_MAX_OUTPUT_TOKENS,
 ) -> dict[str, Any]:
     """Upper bound for exactly one live patch-generation request in the demo workflow."""
+    ledger_path = shared_spending_ledger_path(project_root=project_root)
     context = build_bounded_implementation_context(
         repo_root,
         instruction=task_instruction,
@@ -193,9 +207,10 @@ def live_patch_billing_summary(usage: dict[str, Any]) -> dict[str, Any]:
         "billing_mode": "live",
         "actual_spending": True,
         "github_metadata_mode": "simulated",
+        "ledger_mode": "shared_persistent",
         "note": (
-            "Billed OpenAI text request via ModelGateway; PR/finish metadata remain simulated "
-            "unless using a real gh integration."
+            "Billed OpenAI text request via the shared spending ledger (LEDGER_PATH); "
+            "PR/finish metadata remain simulated unless using a real gh integration."
         ),
         **usage,
     }

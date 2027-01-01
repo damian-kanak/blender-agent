@@ -125,6 +125,24 @@ class ImplementerAgent:
         except DevelopmentError as error:
             return _failed(task, str(error))
 
+        print_literal = task.specification.get("validate_print_literal")
+        if print_literal is not None:
+            if not isinstance(print_literal, str) or not print_literal:
+                return _failed(task, "invalid_print_literal")
+            try:
+                from blender_agent.development.live_demo_validation import validate_app_py_prints_literal
+
+                validate_app_py_prints_literal(
+                    self._repo_root / "src" / "app.py",
+                    literal=print_literal,
+                )
+            except DevelopmentError as error:
+                return _failed(
+                    task,
+                    str(error),
+                    outputs=_merge_patch_usage(_patch_generation_outputs(model_provider), patch_usage),
+                )
+
         outputs: dict[str, Any] = {
             "branch": after_branch,
             "head": after_head,

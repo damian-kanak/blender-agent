@@ -73,6 +73,9 @@ def with_model_implement_specification(
     *,
     source_files: tuple[str, ...],
     max_context_bytes: int = 100_000,
+    instruction: str | None = None,
+    allowed_paths: tuple[str, ...] | None = None,
+    validate_print_literal: str | None = None,
 ) -> list[TaskSpec]:
     """Add bounded ``source_files`` to the implement stage while keeping predefined tasks unchanged."""
     updated: list[TaskSpec] = []
@@ -83,7 +86,14 @@ def with_model_implement_specification(
         spec = dict(task.specification)
         spec["source_files"] = list(source_files)
         spec["max_context_bytes"] = max_context_bytes
-        updated.append(replace(task, specification=spec))
+        if allowed_paths is not None:
+            spec["allowed_paths"] = list(allowed_paths)
+        if validate_print_literal is not None:
+            spec["validate_print_literal"] = validate_print_literal
+        field_overrides: dict[str, Any] = {}
+        if instruction is not None:
+            field_overrides["instruction"] = instruction
+        updated.append(replace(task, specification=spec, **field_overrides))
     return updated
 
 
@@ -93,6 +103,9 @@ def coordination_tasks_for_implement_mode(
     model_patch_provider: ModelPatchProvider | None,
     model_implement_source_files: tuple[str, ...] | None,
     max_context_bytes: int = 100_000,
+    model_implement_instruction: str | None = None,
+    model_implement_allowed_paths: tuple[str, ...] | None = None,
+    model_validate_print_literal: str | None = None,
 ) -> list[TaskSpec]:
     if model_patch_provider is None:
         return tasks
@@ -102,6 +115,9 @@ def coordination_tasks_for_implement_mode(
         tasks,
         source_files=model_implement_source_files,
         max_context_bytes=max_context_bytes,
+        instruction=model_implement_instruction,
+        allowed_paths=model_implement_allowed_paths,
+        validate_print_literal=model_validate_print_literal,
     )
 
 
@@ -231,7 +247,9 @@ def independent_checklist_observation_provider(repo_root: Path):
 
 def _observe_criterion_independently(repo_root: Path, criterion: str) -> bool:
     if criterion == "partial workflow ok":
-        return (repo_root / "src" / "app.py").read_text(encoding="utf-8").strip() == "print('world')"
+        from blender_agent.development.live_demo_validation import app_runtime_output_matches_literal
+
+        return app_runtime_output_matches_literal(repo_root, literal="world")
     return False
 
 
@@ -419,6 +437,9 @@ async def run_full_development_coordination(
     patch_provider: Callable[..., str],
     model_patch_provider: ModelPatchProvider | None = None,
     model_implement_source_files: tuple[str, ...] | None = None,
+    model_implement_instruction: str | None = None,
+    model_implement_allowed_paths: tuple[str, ...] | None = None,
+    model_validate_print_literal: str | None = None,
     test_provider: Callable[[Path], dict[str, Any]] | None = None,
     observation_provider: Callable[..., Any] | None = None,
     status_provider: StatusProvider | None = None,
@@ -432,6 +453,9 @@ async def run_full_development_coordination(
         full_coordination_tasks(branch),
         model_patch_provider=model_patch_provider,
         model_implement_source_files=model_implement_source_files,
+        model_implement_instruction=model_implement_instruction,
+        model_implement_allowed_paths=model_implement_allowed_paths,
+        model_validate_print_literal=model_validate_print_literal,
     )
     if resume:
         if checkpoint_dir is None:

@@ -12,11 +12,14 @@ import pytest
 from blender_agent.budget.pricing import BudgetExceeded
 from blender_agent.development.live_implement_harness import (
     LIVE_IMPLEMENT_MAX_MODEL_REQUESTS,
+    LIVE_IMPLEMENT_TASK_INSTRUCTION,
     SYNTHETIC_DEMO_APP_SOURCE,
     bounded_live_implement_patch_estimate,
     live_implement_pricing_snapshot,
     offline_simulated_patch_estimate,
+    shared_spending_ledger_path,
 )
+from blender_agent.config import LEDGER_PATH
 from blender_agent.development.specifications import DevelopmentError
 from blender_agent.llm.gateway import ModelResponse
 from examples.offline_development_e2e_demo import create_disposable_coordination_repo, isolated_demo_environment
@@ -49,14 +52,22 @@ def test_offline_simulated_estimate_documents_one_request_cap():
     assert Decimal(estimate["estimated_maximum_cost_usd"]) > 0
 
 
-def test_live_estimate_uses_verified_pricing_and_bounded_single_request(synthetic_repo: Path, tmp_path: Path):
-    ledger = tmp_path / "estimate_ledger.json"
+def test_shared_ledger_path_uses_configured_persistent_location(tmp_path: Path):
+    path = shared_spending_ledger_path(project_root=tmp_path)
+    assert path == (tmp_path / LEDGER_PATH).resolve()
+
+
+def test_live_estimate_uses_shared_ledger_and_task_instruction(synthetic_repo: Path, tmp_path: Path):
+    project = tmp_path / "agent-project"
+    project.mkdir()
     estimate = bounded_live_implement_patch_estimate(
         synthetic_repo,
+        project_root=project,
         source_files=("src/app.py",),
-        ledger_path=ledger,
+        task_instruction=LIVE_IMPLEMENT_TASK_INSTRUCTION,
         config_loader=lambda: VALID_CONFIG,
     )
+    assert estimate["ledger_path"] == str(shared_spending_ledger_path(project_root=project))
     assert estimate["pricing_verified"] is True
     assert estimate["max_model_requests"] == 1
     assert estimate["billing_mode"] == "live"
@@ -65,7 +76,7 @@ def test_live_estimate_uses_verified_pricing_and_bounded_single_request(syntheti
 
 
 def test_live_pricing_snapshot_rejects_empty_available_budget(tmp_path: Path):
-    ledger = tmp_path / "empty.json"
+    ledger = shared_spending_ledger_path(project_root=tmp_path)
     with patch("blender_agent.development.live_implement_harness.SpendingLedger") as ledger_cls:
         ledger_cls.return_value.totals.return_value = {
             "spent": Decimal("0.90"),
