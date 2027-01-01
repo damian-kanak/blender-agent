@@ -1,7 +1,19 @@
-Blender targeted captures from output/multimodal/fe2fd25a6e4948b685198625f8ed0dd7
-(examples/coordinated_wheel_demo.py --blender --yes at commit 74d31960579377ca35dcd34e318355ca7f50de67).
+Blender verification (zero settled API cost in report.json)
+---------------------------------------------------------
+Run: output/multimodal/fe2fd25a6e4948b685198625f8ed0dd7
+Command: uv run python examples/coordinated_wheel_demo.py --blender --yes
+Code SHA when run: 74d31960579377ca35dcd34e318355ca7f50de67
+Planning/modelling: simulated only; paid_responses 0; settled_cost_usd 0.00
 
 assembly-four-view.png — tyre+rim assembly sheet (unchanged scope).
 full-assembly-four-view.png — five-mesh full_assembly capture (experiment 20B).
 
 Coordinator report: coordination_report.json in the preserved run directory under output/multimodal/.
+
+Feature patch generation (separate billed live request; not part of Blender run)
+-------------------------------------------------------------------------------
+Artifacts: output/feature_patch_review/ (local, gitignored)
+Diagnostics: model_patch_diagnostics.json @ source head 4679c47c1db720d25d07e8cefdee2a66eb3e6606
+Outcome: invalid_patch (hunk counts); recovered via git apply --recount → recovered_canonical.patch
+Token record in diagnostics: 2387 input / 735 output (settled against owner ledger; not in Blender report.json)
+Implementation: recovered patch applied on branch without further model calls
