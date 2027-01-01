@@ -1,16 +1,18 @@
 """Bounded implementation context for Experiment 20A stage A1."""
 from __future__ import annotations
 
+import hashlib
 import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from blender_agent.development.fingerprints import fingerprint_worktree_file
 from blender_agent.development.patch import _assert_safe_worktree_path, _normalize_repo_path
 from blender_agent.development.specifications import DevelopmentError
 
-_PRIVATE_KEY_MARK = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")
+_PRIVATE_KEY_MARK = re.compile(rb"-----BEGIN [A-Z ]*PRIVATE KEY-----")
+_GITHUB_TOKEN_MARK = re.compile(rb"ghp_[A-Za-z0-9]{20,}")
+_OPENAI_KEY_MARK = re.compile(rb"sk-[A-Za-z0-9]{20,}")
 _CREDENTIAL_BASENAMES = frozenset({
     ".env",
     "credentials",
@@ -21,6 +23,7 @@ _CREDENTIAL_BASENAMES = frozenset({
     "id_ed25519",
 })
 _CREDENTIAL_SUFFIXES = (".pem", ".p12", ".pfx", ".key")
+_READ_CHUNK_BYTES = 64 * 1024
 
 
 @dataclass(frozen=True)
@@ -63,27 +66,22 @@ def build_bounded_implementation_context(
         if _is_credential_path(relative):
             raise DevelopmentError("credential_path")
         _assert_safe_worktree_path(root, relative)
-        if not _is_tracked(root, relative):
-            raise DevelopmentError("untracked_source_file")
+        _require_literal_tracked_path(root, relative)
         target = root / relative
         if target.is_symlink():
             raise DevelopmentError("symlink_path")
         if not target.is_file():
             raise DevelopmentError("invalid_source_file")
-        payload = target.read_bytes()
-        if b"\x00" in payload:
-            raise DevelopmentError("binary_source_file")
+        remaining = max_total_bytes - byte_total
+        payload = _read_bounded_file(target, remaining)
+        _reject_credential_bytes(payload)
         try:
             text = payload.decode("utf-8")
         except UnicodeDecodeError as error:
             raise DevelopmentError("binary_source_file") from error
-        if _contains_embedded_private_key(text):
-            raise DevelopmentError("credential_content")
-        file_bytes = len(text.encode("utf-8"))
+        file_bytes = len(payload)
         byte_total += file_bytes
-        if byte_total > max_total_bytes:
-            raise DevelopmentError("context_size_exceeded")
-        fingerprint = fingerprint_worktree_file(root, relative)
+        fingerprint = hashlib.sha256(payload).hexdigest()
         bundled.append(ContextSourceFile(path=relative, content=text, fingerprint=fingerprint))
 
     return BoundedImplementationContext(
@@ -118,14 +116,54 @@ def _validated_source_file_list(source_files: list[str]) -> list[str]:
     return normalized
 
 
-def _is_tracked(repo_root: Path, relative: str) -> bool:
+def _git_ls_files_literal(repo_root: Path, relative: str) -> list[str]:
     completed = subprocess.run(
-        ["git", "ls-files", "--error-unmatch", "--", relative.replace("\\", "/")],
+        ["git", "ls-files", "-z", "--", relative.replace("\\", "/")],
         cwd=repo_root,
         capture_output=True,
         check=False,
     )
-    return completed.returncode == 0
+    if completed.returncode != 0:
+        return []
+    output = completed.stdout.decode("utf-8", errors="surrogateescape")
+    return [entry for entry in output.split("\0") if entry]
+
+
+def _require_literal_tracked_path(repo_root: Path, relative: str) -> None:
+    listed = _git_ls_files_literal(repo_root, relative)
+    if not listed:
+        raise DevelopmentError("untracked_source_file")
+    if len(listed) != 1 or listed[0] != relative:
+        raise DevelopmentError("nonliteral_tracked_path")
+
+
+def _read_bounded_file(target: Path, max_bytes: int) -> bytes:
+    if max_bytes <= 0:
+        raise DevelopmentError("context_size_exceeded")
+    try:
+        size = target.stat().st_size
+    except OSError as error:
+        raise DevelopmentError("invalid_source_file") from error
+    if size > max_bytes:
+        raise DevelopmentError("context_size_exceeded")
+    parts: list[bytes] = []
+    collected = 0
+    with target.open("rb") as handle:
+        while collected < size:
+            chunk_limit = min(_READ_CHUNK_BYTES, size - collected, max_bytes - collected)
+            if chunk_limit <= 0:
+                raise DevelopmentError("context_size_exceeded")
+            chunk = handle.read(chunk_limit)
+            if not chunk:
+                break
+            parts.append(chunk)
+            collected += len(chunk)
+    payload = b"".join(parts)
+    if len(payload) > max_bytes:
+        raise DevelopmentError("context_size_exceeded")
+    if len(payload) != size:
+        raise DevelopmentError("context_size_exceeded")
+    return payload
 
 
 def _is_credential_path(relative: str) -> bool:
@@ -142,5 +180,12 @@ def _is_credential_path(relative: str) -> bool:
     return basename.endswith(_CREDENTIAL_SUFFIXES)
 
 
-def _contains_embedded_private_key(text: str) -> bool:
-    return _PRIVATE_KEY_MARK.search(text) is not None
+def _reject_credential_bytes(payload: bytes) -> None:
+    if b"\x00" in payload:
+        raise DevelopmentError("binary_source_file")
+    if _PRIVATE_KEY_MARK.search(payload):
+        raise DevelopmentError("credential_content")
+    if _GITHUB_TOKEN_MARK.search(payload):
+        raise DevelopmentError("credential_content")
+    if _OPENAI_KEY_MARK.search(payload):
+        raise DevelopmentError("credential_content")

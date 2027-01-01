@@ -1,4 +1,5 @@
 """Bounded implementation context builder (Experiment 20A stage A1)."""
+import hashlib
 import os
 import subprocess
 from pathlib import Path
@@ -42,8 +43,9 @@ def test_builds_context_from_explicit_tracked_files(git_repo: Path):
     assert context.byte_total > 0
     paths = [entry.path for entry in context.source_files]
     assert paths == ["src/app.py", "README.md"]
-    assert context.source_files[0].content == "print('hello')\n"
-    assert len(context.source_files[0].fingerprint) == 64
+    app = context.source_files[0]
+    assert app.content == "print('hello')\n"
+    assert app.fingerprint == hashlib.sha256(app.content.encode("utf-8")).hexdigest()
 
 
 def test_rejects_untracked_source_file(git_repo: Path):
@@ -120,6 +122,43 @@ def test_rejects_embedded_private_key(git_repo: Path):
             instruction="read key",
             source_files=["src/material.txt"],
             max_total_bytes=5_000,
+        )
+
+
+def test_rejects_nonliteral_tracked_path_prefix(git_repo: Path):
+    with pytest.raises(DevelopmentError, match="nonliteral_tracked_path"):
+        build_bounded_implementation_context(
+            git_repo,
+            instruction="read tree",
+            source_files=["src"],
+            max_total_bytes=1_000,
+        )
+
+
+def test_rejects_file_larger_than_remaining_budget(git_repo: Path):
+    (git_repo / "src" / "big.py").write_text("x" * 500, encoding="utf-8")
+    git(git_repo, "add", "src/big.py")
+    git(git_repo, "commit", "-m", "big")
+    with pytest.raises(DevelopmentError, match="context_size_exceeded"):
+        build_bounded_implementation_context(
+            git_repo,
+            instruction="x" * 50,
+            source_files=["src/big.py"],
+            max_total_bytes=100,
+        )
+
+
+def test_rejects_github_token_in_source_content(git_repo: Path):
+    token = "ghp_" + ("a" * 36)
+    (git_repo / "src" / "token.txt").write_text(f"# api\n{token}\n", encoding="utf-8")
+    git(git_repo, "add", "src/token.txt")
+    git(git_repo, "commit", "-m", "token")
+    with pytest.raises(DevelopmentError, match="credential_content"):
+        build_bounded_implementation_context(
+            git_repo,
+            instruction="scan",
+            source_files=["src/token.txt"],
+            max_total_bytes=1_000,
         )
 
 
