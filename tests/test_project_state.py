@@ -179,6 +179,183 @@ def test_inaccessible_worktree_is_unknown_and_preserved(repo, tmp_path):
     assert git(repo, "worktree", "list", "--porcelain") == before
 
 
+def test_patch_generation_runs_empty_when_review_missing(repo):
+    report = json.loads(run(repo))
+    assert report["patch_generation_runs"] == []
+
+
+def test_patch_generation_runs_discover_run_and_legacy_root(repo):
+    review = repo / "output/feature_patch_review/runs/20260101T120000-abc123"
+    review.mkdir(parents=True)
+    (review / "preparation.json").write_text(json.dumps({
+        "status": "patch_prepared",
+        "patch_billing": {
+            "billing_mode": "live",
+            "settled_cost_usd": "0.00061",
+            "paid_responses": 1,
+        },
+    }))
+    (review / "generated.patch").write_text("diff --git a/x b/x\n")
+    legacy = repo / "output/feature_patch_review"
+    (legacy / "preparation.json").write_text(json.dumps({
+        "status": "estimate_only",
+        "estimate": {"billing_mode": "simulated", "estimated_cost_usd": "0.00"},
+    }))
+    report = json.loads(run(repo))
+    runs = {row["run"]: row for row in report["patch_generation_runs"]}
+    assert set(runs) == {"20260101T120000-abc123", "_review_root"}
+    prepared = runs["20260101T120000-abc123"]
+    assert prepared["record_status"] == "ok"
+    assert prepared["status"] == "patch_prepared"
+    assert prepared.get("failure_reason") is None
+    assert prepared["cost"]["status"] == "recorded"
+    assert prepared["cost"]["settled_cost_usd"] == "0.00061"
+    assert prepared["artifacts"]["generated_patch"].endswith("generated.patch")
+    estimate = runs["_review_root"]
+    assert estimate["cost"]["status"] == "estimate_only"
+
+
+def test_patch_generation_runs_malformed_and_missing_preparation(repo):
+    review = repo / "output/feature_patch_review/runs/bad-run"
+    review.mkdir(parents=True)
+    (review / "preparation.json").write_text("{not json")
+    empty = repo / "output/feature_patch_review/runs/empty-run"
+    empty.mkdir(parents=True)
+    (empty / "model_patch_diagnostics.json").write_text('{"patch_validation_failure":"invalid_patch"}')
+    report = json.loads(run(repo))
+    runs = {row["run"]: row for row in report["patch_generation_runs"]}
+    assert runs["bad-run"]["record_status"] == "malformed"
+    assert runs["bad-run"]["detail"] == "preparation_unreadable"
+    assert runs["empty-run"]["record_status"] == "partial"
+    assert runs["empty-run"]["records"]["diagnostics"]["failure_reason"] == "invalid_patch"
+
+
+def test_patch_generation_runs_never_embeds_model_response(repo):
+    review = repo / "output/feature_patch_review/runs/failed-live"
+    review.mkdir(parents=True)
+    (review / "preparation.json").write_text(json.dumps({
+        "status": "patch_failed",
+        "failure_reason": "invalid_patch",
+        "patch_billing": {"billing_mode": "live", "settled_cost_usd": "0.01", "paid_responses": 1},
+    }))
+    (review / "model_patch_diagnostics.json").write_text(json.dumps({
+        "patch_validation_failure": "invalid_patch",
+        "raw_model_response_redacted": "diff --git a/secret",
+        "input_tokens": 10,
+    }))
+    payload = run(repo).decode()
+    assert "raw_model_response" not in payload
+    assert "diff --git a/secret" not in payload
+    runs = json.loads(payload)["patch_generation_runs"]
+    failed, = [row for row in runs if row["run"] == "failed-live"]
+    assert failed["records"]["diagnostics"]["record_status"] == "ok"
+    assert failed["failure_reason"] == "invalid_patch"
+    assert failed["records"]["diagnostics"]["failure_reason"] == "invalid_patch"
+
+
+def test_patch_generation_runs_include_recovery_artifacts(repo):
+    review = repo / "output/feature_patch_review/runs/recovered"
+    review.mkdir(parents=True)
+    (review / "preparation.json").write_text(json.dumps({"status": "patch_failed"}))
+    (review / "patch_recovery.json").write_text('{"patch_applicable": true}')
+    (review / "recovered_canonical.patch").write_text("diff --git a/a b/a\n")
+    report = json.loads(run(repo))
+    row, = [r for r in report["patch_generation_runs"] if r["run"] == "recovered"]
+    assert row["artifacts"]["patch_recovery"].endswith("patch_recovery.json")
+    assert row["artifacts"]["recovered_canonical_patch"].endswith("recovered_canonical.patch")
+    assert "diff --git" not in json.dumps(report)
+
+
+def test_patch_generation_runs_symlink_and_broken_artifacts(repo, tmp_path):
+    outside = tmp_path / "outside-secret.patch"
+    outside.write_text("top secret")
+    review = repo / "output/feature_patch_review/runs/symlinked"
+    review.mkdir(parents=True)
+    (review / "preparation.json").write_text(json.dumps({"status": "patch_prepared"}))
+    (review / "generated.patch").symlink_to(outside)
+    in_repo = repo / "output/in-repo.patch"
+    in_repo.parent.mkdir(parents=True, exist_ok=True)
+    in_repo.write_text("diff --git\n")
+    (review / "recovered_canonical.patch").symlink_to(in_repo)
+    report = json.loads(run(repo))
+    assert report["branch"] == "main"
+    row, = [r for r in report["patch_generation_runs"] if r["run"] == "symlinked"]
+    assert row["record_status"] == "ok"
+    assert "generated_patch:symlink_outside_repo" in row["artifact_issues"]
+    assert "recovered_canonical_patch" in row["artifacts"]
+    assert "recovered_canonical_patch:symlink" in row["artifact_issues"]
+    assert "top secret" not in json.dumps(report)
+
+
+def test_patch_generation_symlinked_preparation_outside_repo(repo, tmp_path):
+    outside = tmp_path / "prep.json"
+    outside.write_text(json.dumps({"status": "patch_prepared"}))
+    review = repo / "output/feature_patch_review/runs/outside-prep"
+    review.mkdir(parents=True)
+    (review / "preparation.json").symlink_to(outside)
+    report = json.loads(run(repo))
+    row, = [r for r in report["patch_generation_runs"] if r["run"] == "outside-prep"]
+    assert row["record_status"] == "malformed"
+    assert row["detail"] == "preparation_symlink_outside_repo"
+
+
+def test_legacy_review_root_independent_artifact_records(repo):
+    review = repo / "output/feature_patch_review"
+    review.mkdir(parents=True)
+    (review / "preparation.json").write_text(json.dumps({
+        "feature": "wheel_full_assembly_capture",
+        "branch": "experiment-20b-first-real-feature",
+        "head": "4679c47c1db720d25d07e8cefdee2a66eb3e6606",
+        "estimate": {"billing_mode": "live", "estimated_cost_usd": "0.0023438"},
+        "patch_billing": None,
+    }))
+    (review / "model_patch_diagnostics.json").write_text(json.dumps({
+        "patch_validation_failure": "invalid_patch",
+        "input_tokens": 2387,
+        "output_tokens": 735,
+        "raw_model_response_redacted": "diff --git a/leak",
+    }))
+    (review / "patch_recovery.json").write_text(json.dumps({
+        "patch_applicable": True,
+        "original_patch_validation_failure": "invalid_patch",
+        "recovery_method": "git_apply_recount_then_diff_head",
+        "source_head": "4679c47c1db720d25d07e8cefdee2a66eb3e6606",
+        "recovered_canonical_patch": "diff --git a/secret b/secret\\n+leaked",
+    }))
+    payload = run(repo).decode()
+    report = json.loads(payload)
+    row, = [r for r in report["patch_generation_runs"] if r["run"] == "_review_root"]
+    assert row["record_status"] == "partial"
+    assert row["provenance"] == "legacy_review_root_artifacts_not_assumed_same_request"
+    assert row["records"]["preparation"]["detail"] == "preparation_status_missing"
+    assert row["records"]["preparation"]["cost"]["status"] == "unknown"
+    assert row["records"]["diagnostics"]["failure_reason"] == "invalid_patch"
+    assert row["records"]["diagnostics"]["cost"]["status"] == "unknown"
+    assert row["records"]["recovery"]["outcome"] == "recovered"
+    assert row["records"]["recovery"]["failure_reason"] == "invalid_patch"
+    assert "recovered_canonical_patch" not in payload
+    assert "leaked" not in payload
+    assert "diff --git a/secret" not in payload
+
+
+def test_patch_generation_rejects_external_run_directory_symlink(repo, tmp_path):
+    external = tmp_path / "external_run"
+    external.mkdir()
+    (external / "preparation.json").write_text(
+        json.dumps({"status": "patch_prepared", "label": "external-secret-marker"}),
+    )
+    runs = repo / "output/feature_patch_review/runs"
+    runs.mkdir(parents=True)
+    (runs / "external-link").symlink_to(external)
+    report = json.loads(run(repo))
+    assert report["commit"] == git(repo, "rev-parse", "HEAD")
+    row, = [r for r in report["patch_generation_runs"] if r["run"] == "external-link"]
+    assert row["record_status"] == "malformed"
+    assert row["detail"] in {"run_directory_outside_repo", "run_directory_symlink_outside_repo"}
+    assert row["artifacts"] == {}
+    assert "external-secret-marker" not in json.dumps(report)
+
+
 def test_replaced_checkout_is_not_mistaken_for_clean_worktree(repo, tmp_path):
     linked = tmp_path / "replaced"
     git(repo, "worktree", "add", "--detach", str(linked))

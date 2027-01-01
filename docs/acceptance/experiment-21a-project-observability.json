@@ -1,0 +1,10 @@
+{
+  "modelling_experiment": false,
+  "criteria": [
+    "List patch-generation runs from output/feature_patch_review with run ID and preparation status.",
+    "Report failure reason and settled cost when recorded in preparation artifacts.",
+    "Expose artifact paths only; never include raw model responses or credentials.",
+    "Mark missing or malformed run records explicitly in inspector output.",
+    "Pass focused project state tests and regression for the new visibility fields."
+  ]
+}
